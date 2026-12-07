@@ -1,4 +1,4 @@
-# agent-connector  `v1.0.0`
+# agent-connector  `v1.1.0`
 
 A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS) that lets Claude hand work to other local AI coding CLIs, so you **save Claude quota** and **finish tasks faster**: Antigravity `agy` (Gemini 4 Hydrogen / Neon), OpenAI Codex and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
@@ -62,10 +62,13 @@ bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -a agy -M gemini-
 | `write` | `--mode accept-edits` | `workspace-write` | `--auto` |
 | `turbo` | `--mode auto` | `--approve-for-me` | `--auto` |
 
-Exit codes: `0` ok, `3` no agent answered, `4` blocked on a permission.
+Exit codes: `0` ok, `3` no agent answered, `4` blocked on a permission, `5` helper asked a question.
 
 ## Turbo and approvals
 "Turbo" is an Antigravity app preset; the CLI equivalent is `--mode auto` (it may be unavailable on some accounts, in which case agy warns and uses its default mode). Helpers run headless and cannot ask questions: when one is blocked (exit code 4) Claude shows you what was blocked and asks before escalating. `--dangerously-skip-permissions` (`-SkipPermissions` / `-S`) is used only when you explicitly ask. Claude never approves its own permission prompts for you.
+
+## Progress and questions
+Long jobs run in the background; Claude tells you in one line what was delegated and to whom, and relays status when done. Helpers never guess: if information is missing they return a question (exit code 5). Claude answers it from context when it safely can, otherwise it asks you in Claude Code Desktop (an `AskUserQuestion` prompt with the helper's options) and reruns the helper with your answer (`-Answers` / `-A`). Permission blocks are asked the same way.
 
 ## Platform notes
 - Windows scripts were tested end to end on Windows 11. The macOS/Linux script was tested on Windows under Git Bash (agy, codex, opencode routing, blocked-permission detection) and syntax-checked; it has not been run on a real Mac yet. Issues welcome.

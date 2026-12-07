@@ -3,7 +3,7 @@ name: multi-agent-delegate
 description: Delegate subtasks to other local AI CLIs (Antigravity `agy` with Gemini 4 Hydrogen/Neon, OpenAI `codex`, `opencode`) to save Claude quota and finish faster, on Windows and macOS. Use when a task is large, parallelizable or token-heavy - bulk code reading/summarizing, repo-wide research, long-context analysis, boilerplate/test generation, independent second-opinion review, isolated refactors - or when the user mentions antigravity, agy, gemini, hydrogen, neon, codex, opencode, quota, or "dùng agent phụ / tiết kiệm quota".
 ---
 
-# Multi-agent delegate (Claude + Antigravity + Codex + OpenCode)  v1.0.0
+# Multi-agent delegate (Claude + Antigravity + Codex + OpenCode)  v1.1.0
 
 Claude stays the **orchestrator**: plans, decides, integrates, verifies. Cheap, large or parallel work goes to helper CLIs run headless. Always verify helper output before calling a task done.
 
@@ -15,7 +15,7 @@ Claude stays the **orchestrator**: plans, decides, integrates, verifies. Cheap, 
 
 Options (same meaning on both): agent `auto|agy|codex|opencode` (auto = agy -> codex -> opencode); mode `read` (default) | `write` | `turbo`; dir = project dir; model = override for the chosen agent only (pass with an explicit agent); skip-permissions (`-SkipPermissions` / `-S`) only if the user explicitly asks.
 
-Exit codes: `0` ok (stdout starts with `[agent=<name>]`), `3` no agent answered (do it yourself), `4` BLOCKED on a permission a headless run cannot ask for (see Approvals).
+Exit codes: `0` ok (stdout starts with `[agent=<name>]`), `3` no agent answered (do it yourself), `4` BLOCKED on a permission (see Modes), `5` the helper asked a QUESTION (see below). Extra option: answers to a previous question (`-Answers` / `-A`).
 
 Run `probe` once per session (or when something fails) to see which agents work on this machine.
 
@@ -50,3 +50,23 @@ Keep in Claude: architecture, ambiguous requirements, security-sensitive changes
 5. Verify: run tests / read the diff for anything a helper wrote; spot-check summaries against the source.
 6. Report briefly which agent did what.
 7. Long jobs: use `run_in_background` (you are notified on completion; do not poll). Typical call 10-120 s.
+
+## Progress updates (intermediate replies)
+- Every run prints `[progress] <agent> started (mode=..)` and `[progress] <agent> finished in Ns (exit ..)` on stderr, plus fallback notices (`quota/auth/network problem, trying next`).
+- For anything longer than a few seconds, run the router with `run_in_background`; before waiting, tell the user in one line what was delegated, to which agent/model and in which mode. When it finishes, relay one line (agent used, duration, any fallback) before the result. For parallel jobs, one line per job. Do not paste raw helper logs; summarize.
+
+## When a helper asks a question (exit code 5)
+Every prompt is prefixed with `scripts/protocol.txt`, which tells helpers not to guess: when information is missing they stop and return
+```
+<<<QUESTION>>>
+Q: ...
+OPTIONS: a | b | c
+WHY: ...
+<<<END>>>
+```
+Handle it like this:
+1. **Answerable from what you already know** (this conversation, the repo, CLAUDE.md, files you can read) and low-stakes: answer it yourself, rerun the same command with `-Answers "<Q> -> <answer>"` (`-A` on bash). Mention the answer you gave in your next progress line.
+2. **Not answerable, ambiguous, risky, or you are unsure** (names, destructive choices, scope, credentials, product decisions, anything where a wrong guess costs real work): **ask the user** in Claude Code Desktop with the `AskUserQuestion` tool. Use the helper's `Q` as the question, its `OPTIONS` as the choices (max 4; the user can always type another answer), and its `WHY` as the description. Never invent an answer and never pick for the user. Then rerun with their answer in `-Answers`.
+3. Exit code 4 (permission blocked) is also a user decision: ask with `AskUserQuestion` ("Allow it?" with options such as "Allow once with wider mode", "Add an allow rule", "Skip"), do not escalate on your own.
+4. Max 3 question rounds per task. If the helper keeps asking, stop delegating and either do the task yourself or tell the user what is unclear. If a different agent answers differently from the first, prefer the one that asked fewer questions only after verifying.
+5. Keep the helper's earlier answers: when rerunning, include all prior clarifications in `-Answers`, since each run is stateless.

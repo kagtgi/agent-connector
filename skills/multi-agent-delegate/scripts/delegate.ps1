@@ -4,12 +4,16 @@ param(
   [ValidateSet('read','write','turbo')][string]$Mode = 'read',
   [switch]$SkipPermissions,
   [string]$Dir = (Get-Location).Path,
-  [string]$Model = ''
+  [string]$Model = '',
+  [string]$Answers = ''
 )
 # Verified 2026-12-07: codex config default (gpt-6.2-astra) is NOT accessible on this ChatGPT account; gpt-6-luna works.
 $CodexModel    = if ($env:DELEGATE_CODEX_MODEL)    { $env:DELEGATE_CODEX_MODEL }    else { 'gpt-6-luna' }
 $OpenCodeModel = if ($env:DELEGATE_OPENCODE_MODEL) { $env:DELEGATE_OPENCODE_MODEL } else { 'opencode/deepseek-v4.1-flash-free' }
 $quotaRx = '(?i)quota|rate.?limit|429|resource.?exhausted|usage limit|too many requests|not logged in|unauthorized|login required|credit|at capacity|ECONNRESET'
+$proto = Get-Content (Join-Path $PSScriptRoot 'protocol.txt') -Raw
+$Prompt = $proto + "`n" + $Prompt + $(if ($Answers) { "`n`nClarifications (authoritative answers to your earlier questions):`n" + $Answers } else { '' })
+function Say($m) { [Console]::Error.WriteLine('[progress] ' + $m) }
 $AgyExe = (Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages\Google.AntigravityCLI*\agy.exe') -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
 $AgyModel = if ($env:DELEGATE_AGY_MODEL) { $env:DELEGATE_AGY_MODEL } else { 'gemini-4-hydrogen-high' }
 
@@ -56,7 +60,14 @@ $order = switch ($Agent) { 'codex' {@('codex')} 'opencode' {@('opencode')} 'gemi
 foreach ($ag in $order) {
   if ($ag -eq 'agy' -and -not $AgyExe) { [Console]::Error.WriteLine('[agy] not installed'); continue }
   if ($ag -ne 'agy' -and -not (Get-Command $ag -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine("[$ag] not installed"); continue }
+  Say "$ag started (mode=$Mode)"
+  $sw = [Diagnostics.Stopwatch]::StartNew()
   $r = switch ($ag) { 'agy' { Invoke-Agy } 'codex' { Invoke-Codex } 'opencode' { Invoke-OpenCode } default { Invoke-Gemini } }
+  Say ("$ag finished in {0:n0}s (exit $($r.Code))" -f $sw.Elapsed.TotalSeconds)
+  if ($r.Out -match '(?s)<<<QUESTION>>>(.*?)<<<END>>>') {
+    [Console]::Error.WriteLine("[agent=$ag] QUESTION: the helper needs an answer. Answer it from context, or ask the user; then rerun with -Answers.")
+    Write-Output ('<<<QUESTION>>>' + $Matches[1] + '<<<END>>>'); exit 5
+  }
   if ($r.Code -eq 0 -and $r.Out -match '(?i)auto-denied|cannot prompt for|requires? (the )?.*permission') {
     [Console]::Error.WriteLine("[agent=$ag] BLOCKED: needs approval. Show the user and ask before escalating (never add -SkipPermissions yourself).")
     Write-Output $r.Out; exit 4
