@@ -1,7 +1,8 @@
 param(
   [Parameter(Mandatory)][string]$Prompt,
   [ValidateSet('auto','agy','codex','opencode','gemini')][string]$Agent = 'auto',
-  [ValidateSet('read','write')][string]$Mode = 'read',
+  [ValidateSet('read','write','turbo')][string]$Mode = 'read',
+  [switch]$SkipPermissions,
   [string]$Dir = (Get-Location).Path,
   [string]$Model = ''
 )
@@ -14,7 +15,9 @@ $AgyModel = if ($env:DELEGATE_AGY_MODEL) { $env:DELEGATE_AGY_MODEL } else { 'gem
 
 function Invoke-Agy {
   $m = if ($Model) { $Model } else { $AgyModel }
-  $a = @('--model',$m,'--mode',$(if ($Mode -eq 'write') {'accept-edits'} else {'plan'}),'--print-timeout','600s','-p',$Prompt)
+  $a = @('--model',$m,'--mode',$(switch ($Mode) { 'write' {'accept-edits'} 'turbo' {'auto'} default {'plan'} }),'--print-timeout','600s')
+  if ($SkipPermissions) { $a += '--dangerously-skip-permissions' }  # ONLY when the user explicitly asked
+  $a += @('-p',$Prompt)
   Push-Location $Dir
   try { $out = & $AgyExe @a 2>&1 | Out-String; $code = $LASTEXITCODE } finally { Pop-Location }
   if ($code -eq 0 -and $out.Trim()) { return @{ Code = 0; Out = $out } }
@@ -23,7 +26,8 @@ function Invoke-Agy {
 function Invoke-Codex {
   $tmp = New-TemporaryFile
   $m = if ($Model) { $Model } else { $CodexModel }
-  $a = @('exec','-m',$m,'-s',$(if ($Mode -eq 'write') {'workspace-write'} else {'read-only'}),'-C',$Dir,'--skip-git-repo-check','--ephemeral','-o',$tmp.FullName)
+  $a = @('exec','-m',$m,'-s',$(if ($Mode -eq 'read') {'read-only'} else {'workspace-write'}),'-C',$Dir,'--skip-git-repo-check','--ephemeral','-o',$tmp.FullName)
+  if ($Mode -eq 'turbo') { $a += '--approve-for-me' }
   $log = $Prompt | & codex @a - 2>&1 | Out-String
   $code = $LASTEXITCODE
   $final = if (Test-Path $tmp) { Get-Content $tmp -Raw } else { '' }
@@ -34,7 +38,7 @@ function Invoke-Codex {
 function Invoke-OpenCode {
   $m = if ($Model) { $Model } else { $OpenCodeModel }
   $a = @('run','--standalone','-m',$m)
-  if ($Mode -eq 'write') { $a += '--auto' }
+  if ($Mode -ne 'read') { $a += '--auto' }
   Push-Location $Dir
   try { $out = $Prompt | & opencode @a 2>&1 | Out-String } finally { Pop-Location }
   if ($out -match 'Error:' -or -not $out.Trim()) { return @{ Code = 1; Out = $out } }

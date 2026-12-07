@@ -53,3 +53,6 @@ No `--yolo` / permission bypass by default, no secrets in prompts, helper output
 - Inspired by [lunati228/CLI-Subagents](https://github.com/lunati228/CLI-Subagents) (`csa`), which adds multi-account pooling if you need it.
 
 MIT licensed.
+
+## Turbo mode & approvals
+`-Mode turbo` maps to agy `--mode auto`, codex `--approve-for-me`, opencode `--auto`. Helpers are headless and can't ask questions: if something is blocked, Claude reports it to you and asks before escalating. `-SkipPermissions` (agy `--dangerously-skip-permissions`) is only used when you explicitly ask. Note: `--mode auto` may be unavailable on some Antigravity accounts; agy then falls back to its default mode.

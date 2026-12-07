@@ -39,7 +39,7 @@ Use the helper (handles fallback when quota/rate limit is hit):
 pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/delegate.ps1 -Agent auto -Mode read -Dir <project dir> -Prompt "<self-contained task>"
 ```
 - `-Agent`: `agy` | `codex` | `opencode` | `auto` (agy then codex then opencode; switches on quota/429/auth errors).
-- `-Mode`: `read` (read-only, default) | `write` (can edit files in `-Dir`).
+- `-Mode`: `read` (read-only, default) | `write` (edit files in `-Dir`) | `turbo` (auto-approve, see below). `-SkipPermissions` only when the user explicitly asks.
 - `-Model`: optional model ID, applies to the chosen agent only (use with explicit `-Agent`), e.g. `-Agent agy -Model gemini-4-neon-high`.
 - Very long prompts (>~25k chars): write them to a file in the project and prompt "read <file> and do what it says" (Windows command-line limit).
 - Output: helper's final answer on stdout; exit code 0 ok, 3 = all helpers unavailable (do the task yourself).
@@ -58,3 +58,10 @@ Raw equivalents:
 5. **Verify**: run tests/diff review on anything a helper wrote; spot-check claims from helper summaries against the source.
 6. **Report briefly** which agent did what (and approximate savings) in the final answer.
 7. Timeouts: run long jobs with `run_in_background` (completion notifies you; do not poll). Typical headless call 10-120s. Parallel: launch one `delegate.ps1` per independent subtask, each on different files.
+
+## Turbo mode and approvals
+- "Turbo" is an Antigravity *app* permission preset; the CLI equivalent is `--mode auto` (reviewer-gated auto-approve, needs the terminal sandbox; settings key `"agentMode": "auto"` in `~/.gemini/antigravity-cli/settings.json`). Use `delegate.ps1 -Mode turbo`: agy `--mode auto`, codex `workspace-write` + `--approve-for-me`, opencode `--auto`.
+- Verified on this machine: `--mode auto` is NOT available for the account (agy prints "not available for this account; continuing in the default mode"). It still ran a simple shell command headlessly, so treat turbo as "best effort", not a guarantee.
+- `-SkipPermissions` adds `--dangerously-skip-permissions` (no reviewer at all). **Only pass it if the user explicitly asks in chat**, for that run only.
+- Helpers run headless and cannot ask questions. If output shows a command was denied, blocked or needs approval: **do not escalate on your own** (no `-SkipPermissions`, no rerun in a wider mode). Show the user what was blocked and ask whether to allow it, then rerun with their chosen mode.
+- Approvals inside Claude Code itself (tool permission prompts) always belong to the user; never approve them on their behalf.
