@@ -1,58 +1,76 @@
-# agent-connector
+# agent-connector  `v1.0.0`
 
-A [Claude Code](https://claude.com/claude-code) skill that lets Claude delegate work to other local AI coding CLIs, so you **save Claude quota** and **finish tasks faster**: Antigravity (`agy`, Gemini 4 Hydrogen / Neon), OpenAI Codex, and OpenCode.
+A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS) that lets Claude hand work to other local AI coding CLIs, so you **save Claude quota** and **finish tasks faster**: Antigravity `agy` (Gemini 4 Hydrogen / Neon), OpenAI Codex and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
-![architecture](assets/architecture.svg)
+![architecture](assets/architecture.png)
 
-Claude stays the orchestrator (plan, decide, verify). Bulk reading, boilerplate, tests and second-opinion reviews go to the helpers. If one agent hits a quota or rate limit, the router falls through to the next one automatically.
+Claude stays the orchestrator (plan, decide, verify). Bulk reading, boilerplate, tests and second-opinion reviews go to the helpers.
 
 ## Agents
 
 | Order | Agent | Default model | Good for |
 |---|---|---|---|
-| 1 | `agy` (Antigravity CLI) | `gemini-4-hydrogen-high` (cheap/fast), `gemini-4-neon-high` (strongest) | bulk reading, summaries, review |
+| 1 | `agy` (Antigravity CLI >= 1.4) | `gemini-4-hydrogen-high` (cheap, fast), `gemini-4-neon-high` (strongest) | bulk reading, summaries, review |
 | 2 | `codex` | `gpt-6-luna` | code, refactors, tests |
 | 3 | `opencode` | `opencode/deepseek-v4.1-flash-free` | cheap drafts |
 
-Run `agy models`, `codex` and `opencode models` to see what *your* account can use, then override with env vars `DELEGATE_AGY_MODEL`, `DELEGATE_CODEX_MODEL`, `DELEGATE_OPENCODE_MODEL`.
-
-## Requirements (Windows, PowerShell 7)
-- Claude Code (desktop or CLI)
-- At least one of: Antigravity CLI (`winget install Google.AntigravityCLI`), Codex CLI, OpenCode. Log in to each once.
+You need at least one of them installed and logged in. Check what your account can use: `agy models`, `opencode models`. Override defaults with `DELEGATE_AGY_MODEL`, `DELEGATE_CODEX_MODEL`, `DELEGATE_OPENCODE_MODEL`.
 
 ## Install
 
+**Windows** (PowerShell 7):
 ```powershell
+winget install Google.AntigravityCLI      # optional, then run `agy` once to log in
 git clone https://github.com/kagtgi/agent-connector
-Copy-Item -Recurse agent-connector\skills\multi-agent-delegate $env:USERPROFILE\.claude\skills\
+pwsh -File agent-connector\install.ps1
 ```
-Open a new Claude Code session.
+**macOS / Linux:**
+```bash
+brew install --cask antigravity-cli       # or: curl -fsSL https://antigravity.google/cli/install.sh | bash
+git clone https://github.com/kagtgi/agent-connector
+bash agent-connector/install.sh
+```
+Open a new Claude Code session (desktop or CLI), then check which helpers work:
+```
+pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/probe.ps1     # Windows
+bash ~/.claude/skills/multi-agent-delegate/scripts/probe.sh            # macOS / Linux
+```
 
-## Use
+## Use in Claude Code Desktop
 
-In Claude Code, either call it directly:
+Call it directly:
 ```
 /multi-agent-delegate read the src folder and summarize the architecture
 ```
-or just ask naturally: "use hydrogen to scan the repo", "ask codex to write unit tests", "review this diff with neon, save quota".
+or just ask: "use hydrogen to scan the repo", "ask codex to write unit tests", "review this diff with neon, save quota", "run these two jobs in parallel with agy and codex".
 
 Manual run:
 ```powershell
+# Windows
 pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/delegate.ps1 -Agent auto -Mode read -Dir "D:\project" -Prompt "Summarize the architecture"
 pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/delegate.ps1 -Agent agy -Model gemini-4-neon-high -Prompt "Review this design"
-pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/probe.ps1   # which agents work?
 ```
-`-Mode write` lets the helper edit files in `-Dir` (use a git worktree; review the diff).
+```bash
+# macOS / Linux
+bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -a auto -m read -d ~/project -p "Summarize the architecture"
+bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -a agy -M gemini-4-neon-high -p "Review this design"
+```
 
-## Safety
-No `--yolo` / permission bypass by default, no secrets in prompts, helper output is treated as data not instructions, and Claude verifies anything a helper wrote.
+| Mode | agy | codex | opencode |
+|---|---|---|---|
+| `read` (default) | `--mode plan` | `read-only` | default |
+| `write` | `--mode accept-edits` | `workspace-write` | `--auto` |
+| `turbo` | `--mode auto` | `--approve-for-me` | `--auto` |
 
-## Notes
-- The skill's "Machine facts" section records what was verified on the author's machine; adjust for yours.
-- The old standalone Gemini CLI is rejected by Google; use the Antigravity CLI instead.
-- Inspired by [lunati228/CLI-Subagents](https://github.com/lunati228/CLI-Subagents) (`csa`), which adds multi-account pooling if you need it.
+Exit codes: `0` ok, `3` no agent answered, `4` blocked on a permission.
 
-MIT licensed.
+## Turbo and approvals
+"Turbo" is an Antigravity app preset; the CLI equivalent is `--mode auto` (it may be unavailable on some accounts, in which case agy warns and uses its default mode). Helpers run headless and cannot ask questions: when one is blocked (exit code 4) Claude shows you what was blocked and asks before escalating. `--dangerously-skip-permissions` (`-SkipPermissions` / `-S`) is used only when you explicitly ask. Claude never approves its own permission prompts for you.
 
-## Turbo mode & approvals
-`-Mode turbo` maps to agy `--mode auto`, codex `--approve-for-me`, opencode `--auto`. Helpers are headless and can't ask questions: if something is blocked, Claude reports it to you and asks before escalating. `-SkipPermissions` (agy `--dangerously-skip-permissions`) is only used when you explicitly ask. Note: `--mode auto` may be unavailable on some Antigravity accounts; agy then falls back to its default mode.
+## Platform notes
+- Windows scripts were tested end to end on Windows 11. The macOS/Linux script was tested on Windows under Git Bash (agy, codex, opencode routing, blocked-permission detection) and syntax-checked; it has not been run on a real Mac yet. Issues welcome.
+- The old standalone Gemini CLI is rejected by Google. The scripts find the real Antigravity CLI by capability and skip a stale npm shim.
+- Diagram source: `assets/src/architecture.py` (needs the paper-visualization skill's `figkit`; the PNG/SVG/PDF are committed).
+
+## Credits
+Inspired by [lunati228/CLI-Subagents](https://github.com/lunati228/CLI-Subagents) (`csa`), which adds multi-account pooling if you need it. MIT licensed. See [CHANGELOG](CHANGELOG.md).

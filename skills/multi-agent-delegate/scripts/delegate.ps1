@@ -57,6 +57,10 @@ foreach ($ag in $order) {
   if ($ag -eq 'agy' -and -not $AgyExe) { [Console]::Error.WriteLine('[agy] not installed'); continue }
   if ($ag -ne 'agy' -and -not (Get-Command $ag -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine("[$ag] not installed"); continue }
   $r = switch ($ag) { 'agy' { Invoke-Agy } 'codex' { Invoke-Codex } 'opencode' { Invoke-OpenCode } default { Invoke-Gemini } }
+  if ($r.Code -eq 0 -and $r.Out -match '(?i)auto-denied|cannot prompt for|requires? (the )?.*permission') {
+    [Console]::Error.WriteLine("[agent=$ag] BLOCKED: needs approval. Show the user and ask before escalating (never add -SkipPermissions yourself).")
+    Write-Output $r.Out; exit 4
+  }
   if ($r.Code -eq 0) { Write-Output "[agent=$ag]"; Write-Output $r.Out; exit 0 }
   $tail = $r.Out.Substring([Math]::Max(0,$r.Out.Length-400))
   if ($r.Out -match $quotaRx) { [Console]::Error.WriteLine("[$ag] quota/auth/network problem, trying next") }
