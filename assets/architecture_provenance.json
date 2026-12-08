@@ -1,20 +1,35 @@
 {
   "font_file": "GoogleSans-Regular.ttf",
   "data_source": null,
+  "version": "1.3.0",
+  "palette": {
+    "colors": [
+      "#2B5C9E",
+      "#1E8A86",
+      "#D9713F"
+    ],
+    "role": "line"
+  },
   "figure": "architecture",
   "dpi": 400,
   "width_mm": 180.0,
+  "formats": [
+    "png",
+    "svg",
+    "pdf"
+  ],
+  "journal": "house",
   "layout": {
     "width_mm": 180.0,
-    "height_mm": 68.0,
+    "height_mm": 88.0,
     "landscape": true,
     "cards": [
       {
         "letter": "a",
-        "height_mm": 67.0,
+        "height_mm": 87.0,
         "width_mm": 178.0,
-        "content_fraction": 0.071,
-        "vertical_fraction": 0.039
+        "content_fraction": 0.103,
+        "vertical_fraction": 0.03
       }
     ],
     "stage_titles": [],

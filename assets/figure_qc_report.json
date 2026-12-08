@@ -1,0 +1,134 @@
+[
+ {
+  "figure": "architecture",
+  "check": "file exists",
+  "status": "pass",
+  "detail": "architecture.png"
+ },
+ {
+  "figure": "architecture",
+  "check": "file exists",
+  "status": "pass",
+  "detail": "architecture.svg"
+ },
+ {
+  "figure": "architecture",
+  "check": "file exists",
+  "status": "pass",
+  "detail": "architecture.pdf"
+ },
+ {
+  "figure": "architecture",
+  "check": "file exists",
+  "status": "pass",
+  "detail": "architecture_caption.md"
+ },
+ {
+  "figure": "architecture",
+  "check": "file exists",
+  "status": "pass",
+  "detail": "architecture_provenance.json"
+ },
+ {
+  "figure": "architecture",
+  "check": "PNG width is a House style column at 400 dpi",
+  "status": "pass",
+  "detail": "180.0 mm; allowed [88.0, 180.0]"
+ },
+ {
+  "figure": "architecture",
+  "check": "height within 225 mm",
+  "status": "pass",
+  "detail": "87.9 mm"
+ },
+ {
+  "figure": "architecture",
+  "check": "white background",
+  "status": "pass",
+  "detail": ""
+ },
+ {
+  "figure": "architecture",
+  "check": "SVG width exact",
+  "status": "pass",
+  "detail": "510.23622"
+ },
+ {
+  "figure": "architecture",
+  "check": "SVG text stays editable",
+  "status": "pass",
+  "detail": "48"
+ },
+ {
+  "figure": "architecture",
+  "check": "no glyph below 5 pt",
+  "status": "pass",
+  "detail": "smallest 5.4"
+ },
+ {
+  "figure": "architecture",
+  "check": "body text in the declared face",
+  "status": "pass",
+  "detail": "google sans 100%"
+ },
+ {
+  "figure": "architecture",
+  "check": "no overlapping labels",
+  "status": "pass",
+  "detail": "[]"
+ },
+ {
+  "figure": "architecture",
+  "check": "nothing runs off the canvas",
+  "status": "pass",
+  "detail": "[]"
+ },
+ {
+  "figure": "architecture",
+  "check": "no two data panels overlap",
+  "status": "pass",
+  "detail": "[]"
+ },
+ {
+  "figure": "architecture",
+  "check": "every element clears its panel edge",
+  "status": "pass",
+  "detail": "[]"
+ },
+ {
+  "figure": "architecture",
+  "check": "landscape (height < width)",
+  "status": "pass",
+  "detail": "180.0 x 88.0 mm"
+ },
+ {
+  "figure": "architecture",
+  "check": "panels registered",
+  "status": "pass",
+  "detail": "['a']"
+ },
+ {
+  "figure": "architecture",
+  "check": "panel letters run a without a gap",
+  "status": "pass",
+  "detail": "['a']"
+ },
+ {
+  "figure": "architecture",
+  "check": "palette separable for CVD and contrast (line)",
+  "status": "pass",
+  "detail": "1 warnings"
+ },
+ {
+  "figure": "architecture",
+  "check": "PDF audit (glyphs, overlap, clipping, embedded fonts)",
+  "status": "pass",
+  "detail": ""
+ },
+ {
+  "figure": "architecture",
+  "check": "caption opens with a bold sentence",
+  "status": "pass",
+  "detail": ""
+ }
+]
