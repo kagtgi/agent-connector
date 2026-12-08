@@ -1,82 +1,286 @@
 #!/usr/bin/env bash
-# agent-connector router for macOS / Linux (Windows: use delegate.ps1).
-# Usage: delegate.sh [-a auto|agy|codex|opencode] [-m read|write|turbo] [-d DIR] [-M MODEL] [-S] -p "PROMPT"
-#   -S  adds --dangerously-skip-permissions to agy. ONLY when the user explicitly asked for it.
-# Exit: 0 ok | 3 no agent answered | 4 blocked on a permission | 5 helper asked a QUESTION (answer it, rerun with -A "answers").
+# agent-connector router v1.3.0 for macOS / Linux (Windows: use delegate.ps1).
+# Usage: delegate.sh [-a auto|agy|codex|opencode] [-P fast|balanced|deep|code|review|claude-agy|free]
+#                    [-m read|write|turbo] [-d DIR] [-M MODEL] [-E low|medium|high|xhigh]
+#                    [-C CONV_ID] [-R] [-W] [-O OUT_FILE] [-L MAX_CHARS] [-T TIMEOUT_SEC]
+#                    [-f PROMPT_FILE] [-A ANSWERS] [-S] [-X] -p "PROMPT"
+# Exit: 0 ok | 2 bad args | 3 no agent answered | 4 permission blocked | 5 helper asked a QUESTION
 set +u  # macOS bash 3.2: empty arrays break under set -u
-AGENT=auto MODE=read DIR=$PWD MODEL="" SKIP=0 PROMPT=""
-ANSWERS="" RESUME=0
-while getopts "a:m:d:M:p:A:SR" o; do
-  case $o in a) AGENT=$OPTARG;; m) MODE=$OPTARG;; d) DIR=$OPTARG;; M) MODEL=$OPTARG;; p) PROMPT=$OPTARG;; A) ANSWERS=$OPTARG;; S) SKIP=1;; R) RESUME=1;; *) exit 2;; esac
+
+AGENT=auto PROFILE="" MODE=read DIR=$PWD MODEL="" EFFORT="" SKIP=0 PROMPT="" PROMPT_FILE=""
+ANSWERS="" RESUME=0 CONV_ID="" WORKTREE=0 OUT_FILE="" MAX_CHARS=16000 TIMEOUT=600 RAW=0
+
+while getopts "a:P:m:d:M:E:p:f:A:C:O:L:T:SRWX" o; do
+  case $o in
+    a) AGENT=$OPTARG;;
+    P) PROFILE=$OPTARG;;
+    m) MODE=$OPTARG;;
+    d) DIR=$OPTARG;;
+    M) MODEL=$OPTARG;;
+    E) EFFORT=$OPTARG;;
+    p) PROMPT=$OPTARG;;
+    f) PROMPT_FILE=$OPTARG;;
+    A) ANSWERS=$OPTARG;;
+    C) CONV_ID=$OPTARG;;
+    O) OUT_FILE=$OPTARG;;
+    L) MAX_CHARS=$OPTARG;;
+    T) TIMEOUT=$OPTARG;;
+    S) SKIP=1;;
+    R) RESUME=1;;
+    W) WORKTREE=1;;
+    X) RAW=1;;
+    *) exit 2;;
+  esac
 done
-[ -n "$PROMPT" ] || { echo "missing -p PROMPT" >&2; exit 2; }
-case $MODE in read|write|turbo) ;; *) echo "bad mode" >&2; exit 2;; esac
+
+if [ -n "$PROMPT_FILE" ]; then
+  [ -f "$PROMPT_FILE" ] || { echo "[delegate] PromptFile not found: $PROMPT_FILE" >&2; exit 2; }
+  FILE_PROMPT=$(cat "$PROMPT_FILE")
+  if [ -n "$PROMPT" ]; then PROMPT="$PROMPT"$'\n\n'"$FILE_PROMPT"; else PROMPT="$FILE_PROMPT"; fi
+fi
+[ -n "$PROMPT" ] || { echo "missing -p PROMPT or -f PROMPT_FILE" >&2; exit 2; }
+[ -d "$DIR" ] || { echo "Dir not found: $DIR" >&2; exit 2; }
+case $MODE in read|write|turbo) ;; *) echo "bad mode: $MODE" >&2; exit 2;; esac
 
 AGY_MODEL=${DELEGATE_AGY_MODEL:-gemini-4-hydrogen-high}
 CODEX_MODEL=${DELEGATE_CODEX_MODEL:-gpt-6-luna}
 OPENCODE_MODEL=${DELEGATE_OPENCODE_MODEL:-opencode/deepseek-v4.1-flash-free}
-QUOTA_RX='quota|rate.?limit|429|resource.?exhausted|usage limit|too many requests|not logged in|unauthorized|login required|credit|at capacity|ECONNRESET'
-PROTO=$(cat "$(dirname "$0")/protocol.txt")
-PROMPT="$PROTO"$'\n'"$PROMPT"
-[ -n "$ANSWERS" ] && PROMPT="$PROMPT"$'\n\nClarifications (authoritative answers to your earlier questions):\n'"$ANSWERS"
+
+QUOTA_RX='quota|rate.?limit|429|resource.?exhausted|usage limit|too many requests|not logged in|unauthorized|login required|credit|at capacity|ECONNRESET|model_not_in_accessible_catalog|IneligibleTierError|overloaded|503|529'
+BLOCKED_RX='\bauto-denied\b|cannot prompt for (approval|permission)|tool (call|use|execution) (was )?(denied|blocked)|permission denied by (policy|sandbox|mode)|blocked by (sandbox|approval|permission) policy|requires? (user |interactive )?approval to (run|execute|edit|write)'
+
+if [ "$RAW" = 1 ]; then
+  FULL_PROMPT="$PROMPT"
+else
+  PROTO=$(cat "$(dirname "$0")/protocol.txt")
+  FULL_PROMPT="$PROTO"$'\n'"$PROMPT"
+fi
+[ -n "$ANSWERS" ] && FULL_PROMPT="$FULL_PROMPT"$'\n\nClarifications (authoritative answers to your earlier questions):\n'"$ANSWERS"
+
 say() { echo "[progress] $*" >&2; }
 
-# Find the REAL Antigravity CLI (>=1.4). The old npm "agy" shim just wraps the dead Gemini CLI.
 find_agy() {
   local c
-  for c in "$(command -v agy 2>/dev/null)" "$HOME/.local/bin/agy" /opt/homebrew/bin/agy /usr/local/bin/agy "$LOCALAPPDATA"/Microsoft/WinGet/Packages/Google.AntigravityCLI*/agy.exe; do
+  for c in "$(command -v agy 2>/dev/null)" "$HOME/.local/bin/agy" /opt/homebrew/bin/agy /usr/local/bin/agy; do
     [ -n "$c" ] && [ -x "$c" ] || continue
     "$c" --help 2>&1 | grep -q -- '--print' && "$c" --help 2>&1 | grep -q -- '--mode' && { echo "$c"; return 0; }
   done
   return 1
 }
 
-run_agy() {
-  local exe m=${MODEL:-$AGY_MODEL} mode
-  exe=$(find_agy) || { echo "[agy] real Antigravity CLI not installed (curl -fsSL https://antigravity.google/cli/install.sh | bash, or brew install --cask antigravity-cli)" >&2; return 127; }
-  case $MODE in write) mode=accept-edits;; turbo) mode=auto;; *) mode=plan;; esac
-  local args=(--model "$m" --mode "$mode" --print-timeout 600s)
-  [ "$SKIP" = 1 ] && args+=(--dangerously-skip-permissions)
-  [ "$RESUME" = 1 ] && args+=(--continue)
-  ( cd "$DIR" && "$exe" "${args[@]}" -p "$PROMPT" ) 2>&1
-}
-run_codex() {
-  command -v codex >/dev/null || return 127
-  local m=${MODEL:-$CODEX_MODEL} out sb=workspace-write extra=() tmp
-  [ "$MODE" = read ] && sb=read-only
-  [ "$MODE" = turbo ] && extra=(--approve-for-me)
-  tmp=$(mktemp)
-  printf '%s' "$PROMPT" | codex exec -m "$m" -s "$sb" -C "$DIR" --skip-git-repo-check --ephemeral -o "$tmp" "${extra[@]}" - >"$tmp.log" 2>&1
-  local rc=$?
-  if [ $rc -eq 0 ] && [ -s "$tmp" ]; then cat "$tmp"; rm -f "$tmp" "$tmp.log"; return 0; fi
-  cat "$tmp.log"; rm -f "$tmp" "$tmp.log"; return 1
-}
-run_opencode() {
-  command -v opencode >/dev/null || return 127
-  local m=${MODEL:-$OPENCODE_MODEL} out
-  local args=(run --standalone -m "$m")
-  [ "$MODE" != read ] && args+=(--auto)
-  out=$(cd "$DIR" && printf '%s' "$PROMPT" | opencode "${args[@]}" 2>&1)
-  if [ -n "$out" ] && ! printf '%s' "$out" | grep -q 'Error:'; then printf '%s\n' "$out"; return 0; fi
-  printf '%s\n' "$out"; return 1
+parse_agy_json() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    print(d.get("conversation_id", ""))
+    print(d.get("response", ""), end="")
+except Exception:
+    sys.exit(1)
+'
+  else
+    return 1
+  fi
 }
 
-case $AGENT in auto) ORDER="agy codex opencode";; agy|codex|opencode) ORDER=$AGENT;; *) echo "bad agent" >&2; exit 2;; esac
-for ag in $ORDER; do
-  say "$ag started (mode=$MODE)"; t0=$(date +%s)
-  out=$(run_$ag); rc=$?
-  say "$ag finished in $(( $(date +%s) - t0 ))s (exit $rc)"
-  if printf '%s' "$out" | grep -q '<<<QUESTION>>>'; then
-    echo "[agent=$ag] QUESTION: the helper needs an answer. Answer it from context or ask the user, then rerun with -A." >&2
-    printf '%s\n' "$out" | sed -n '/<<<QUESTION>>>/,/<<<END>>>/p'; exit 5
+parse_opencode_json() {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import json, sys
+conv = ""
+chunks = []
+errs = []
+for line in sys.stdin:
+    line = line.strip()
+    if not line.startswith("{"): continue
+    try:
+        ev = json.loads(line)
+    except Exception:
+        continue
+    if not conv and ev.get("sessionID"):
+        conv = str(ev["sessionID"])
+    t = ev.get("type")
+    if t == "text" and isinstance(ev.get("part"), dict) and ev["part"].get("text") is not None:
+        chunks.append(str(ev["part"]["text"]))
+    elif t == "error":
+        errs.append(json.dumps(ev))
+if errs:
+    print("\n".join(errs), file=sys.stderr)
+    sys.exit(2)
+print(conv)
+print("".join(chunks), end="")
+'
+  else
+    return 1
   fi
-  if [ $rc -eq 0 ] && printf '%s' "$out" | grep -Eqi 'auto-denied|cannot prompt for|requires? (the )?.*permission'; then
-    echo "[agent=$ag] BLOCKED: needs approval. Show the user and ask before escalating (never add -S yourself)." >&2
-    printf '%s\n' "$out"; exit 4
+}
+
+STEP_CONV=""
+STEP_OUT=""
+
+run_agy() {
+  local m="$1" eff="$2" exe mode err_tmp out_tmp prompt_tmp send_prompt
+  exe=$(find_agy) || { echo "[agy] real Antigravity CLI not installed" >&2; return 127; }
+  case $MODE in write) mode=accept-edits;; turbo) mode=auto;; *) mode=plan;; esac
+  local args=(--model "$m" --mode "$mode" --disable-slash-commands --output-format json --print-timeout "${TIMEOUT}s")
+  [ -n "$eff" ] && args+=(--effort "$eff")
+  [ "$SKIP" = 1 ] && args+=(--dangerously-skip-permissions)
+  if [ -n "$CONV_ID" ]; then args+=(--conversation "$CONV_ID")
+  elif [ "$RESUME" = 1 ]; then args+=(--continue); fi
+
+  prompt_tmp=""
+  send_prompt="$FULL_PROMPT"
+  if [ "${#FULL_PROMPT}" -gt 24000 ]; then
+    prompt_tmp=$(mktemp)
+    printf '%s' "$FULL_PROMPT" > "$prompt_tmp"
+    args+=(--add-dir "$(dirname "$prompt_tmp")")
+    send_prompt="Read the full task instructions in \"$prompt_tmp\" and execute them exactly."
   fi
-  if [ $rc -eq 0 ]; then echo "[agent=$ag]"; printf '%s\n' "$out"; exit 0; fi
+
+  out_tmp=$(mktemp); err_tmp=$(mktemp)
+  ( cd "$DIR" && "$exe" "${args[@]}" -p "$send_prompt" ) >"$out_tmp" 2>"$err_tmp"
+  local rc=$?
+  [ -n "$prompt_tmp" ] && rm -f "$prompt_tmp"
+
+  STEP_CONV=""
+  if [ $rc -eq 0 ] && parsed=$(parse_agy_json < "$out_tmp"); then
+    STEP_CONV=$(printf '%s\n' "$parsed" | head -n 1)
+    STEP_OUT=$(printf '%s\n' "$parsed" | tail -n +2)
+    rm -f "$out_tmp" "$err_tmp"
+    [ -n "$STEP_OUT" ] && return 0
+    return 1
+  fi
+  STEP_OUT=$(cat "$out_tmp" "$err_tmp")
+  rm -f "$out_tmp" "$err_tmp"
+  [ $rc -eq 0 ] && [ -n "$STEP_OUT" ] && return 0
+  return $(( rc > 0 ? rc : 1 ))
+}
+
+run_codex() {
+  command -v codex >/dev/null 2>&1 || return 127
+  local m="$1" eff="$2" sb=workspace-write tmp log_tmp
+  [ "$MODE" = read ] && sb=read-only
+  local args=(exec -m "$m" -s "$sb" -C "$DIR" --skip-git-repo-check --ephemeral -c 'notify=[]')
+  [ -n "$eff" ] && args+=(-c "model_reasoning_effort=$eff")
+  [ "$WORKTREE" = 1 ] && args+=(--worktree)
+  [ "$MODE" = turbo ] && args+=(--approve-for-me)
+  [ "$SKIP" = 1 ] && args+=(--dangerously-bypass-approvals-and-sandbox)
+
+  tmp=$(mktemp); log_tmp=$(mktemp)
+  printf '%s' "$FULL_PROMPT" | codex "${args[@]}" -o "$tmp" - >"$log_tmp" 2>&1
+  local rc=$?
+  STEP_CONV=""
+  if [ $rc -eq 0 ] && [ -s "$tmp" ]; then
+    STEP_OUT=$(cat "$tmp"); rm -f "$tmp" "$log_tmp"; return 0
+  fi
+  STEP_OUT=$(cat "$log_tmp"); rm -f "$tmp" "$log_tmp"; return 1
+}
+
+run_opencode() {
+  command -v opencode >/dev/null 2>&1 || return 127
+  local m="$1" out_tmp err_tmp
+  local args=(run --standalone --format json -m "$m")
+  [ "$MODE" != read ] && args+=(--auto)
+  if [ -n "$CONV_ID" ]; then args+=(--session "$CONV_ID")
+  elif [ "$RESUME" = 1 ]; then args+=(--continue); fi
+
+  out_tmp=$(mktemp); err_tmp=$(mktemp)
+  ( cd "$DIR" && printf '%s' "$FULL_PROMPT" | opencode "${args[@]}" ) >"$out_tmp" 2>"$err_tmp"
+  local rc=$?
+  STEP_CONV=""
+  if [ $rc -eq 0 ] && parsed=$(parse_opencode_json < "$out_tmp" 2>>"$err_tmp"); then
+    STEP_CONV=$(printf '%s\n' "$parsed" | head -n 1)
+    STEP_OUT=$(printf '%s\n' "$parsed" | tail -n +2)
+    rm -f "$out_tmp" "$err_tmp"
+    [ -n "$STEP_OUT" ] && return 0
+    return 1
+  fi
+  STEP_OUT=$(cat "$err_tmp" "$out_tmp")
+  rm -f "$out_tmp" "$err_tmp"
+  return 1
+}
+
+# Build step list as "agent|model|effort" lines
+PLAN=()
+if [ "$AGENT" != auto ]; then
+  PLAN=("$AGENT|$MODEL|$EFFORT")
+elif [ -n "$PROFILE" ]; then
+  case $PROFILE in
+    fast)
+      PLAN=("agy|gemini-4-hydrogen-high|$EFFORT" "opencode|$OPENCODE_MODEL|" "codex|$CODEX_MODEL|${EFFORT:-low}") ;;
+    balanced)
+      PLAN=("agy|gemini-4-carbon-high|$EFFORT" "agy|gemini-4-hydrogen-high|$EFFORT" "codex|$CODEX_MODEL|${EFFORT:-medium}" "opencode|$OPENCODE_MODEL|") ;;
+    deep)
+      PLAN=("agy|gemini-4-neon-high|$EFFORT" "agy|claude-opus-5-5-high|$EFFORT" "codex|$CODEX_MODEL|${EFFORT:-high}") ;;
+    code)
+      PLAN=("codex|$CODEX_MODEL|${EFFORT:-high}" "agy|claude-sonnet-5-5-high|$EFFORT" "agy|gemini-4-neon-high|$EFFORT" "opencode|$OPENCODE_MODEL|") ;;
+    review)
+      PLAN=("agy|gemini-4-neon-high|$EFFORT" "codex|$CODEX_MODEL|${EFFORT:-high}" "agy|claude-opus-5-5-high|$EFFORT") ;;
+    claude-agy)
+      PLAN=("agy|claude-sonnet-5-5-high|$EFFORT" "agy|claude-opus-5-5-high|$EFFORT" "agy|gemini-4-neon-high|$EFFORT") ;;
+    free)
+      PLAN=("opencode|$OPENCODE_MODEL|" "agy|gemini-4-hydrogen-low|") ;;
+    *) echo "bad profile: $PROFILE" >&2; exit 2 ;;
+  esac
+  if [ -n "$MODEL" ]; then
+    IFS='|' read -r p0a _ p0e <<< "${PLAN[0]}"
+    PLAN[0]="$p0a|$MODEL|$p0e"
+  fi
+else
+  PLAN=("agy|${MODEL:-$AGY_MODEL}|$EFFORT" "codex|$CODEX_MODEL|$EFFORT" "opencode|$OPENCODE_MODEL|")
+fi
+
+for step in "${PLAN[@]}"; do
+  IFS='|' read -r ag sm se <<< "$step"
+  [ -z "$sm" ] && case $ag in agy) sm=$AGY_MODEL;; codex) sm=$CODEX_MODEL;; opencode) sm=$OPENCODE_MODEL;; esac
+  say "$ag started (model=$sm mode=$MODE)"
+  t0=$(date +%s)
+  STEP_OUT="" STEP_CONV=""
+  run_"$ag" "$sm" "$se"
+  rc=$?
+  secs=$(( $(date +%s) - t0 ))
+  say "$ag finished in ${secs}s (exit $rc)"
+
+  if printf '%s' "$STEP_OUT" | grep -q '<<<QUESTION>>>' && printf '%s' "$STEP_OUT" | grep -Eq '^[[:space:]]*Q:[[:space:]]*[^[:space:]]'; then
+    echo "[agent=$ag] QUESTION: answer from context or ask the user, then rerun with -A." >&2
+    printf '%s\n' "$STEP_OUT" | sed -n '/<<<QUESTION>>>/,/<<<END>>>/p'; exit 5
+  fi
+  if [ $rc -eq 0 ] && printf '%s' "$STEP_OUT" | grep -Eqi "$BLOCKED_RX"; then
+    echo "[agent=$ag] BLOCKED: needs user approval. Show the user and ask before escalating (never add -S yourself)." >&2
+    printf '%s\n' "$STEP_OUT"; exit 4
+  fi
+  if [ $rc -eq 0 ]; then
+    meta="[agent=$ag] model=$sm"
+    [ -n "$STEP_CONV" ] && meta="$meta conv=$STEP_CONV"
+    meta="$meta time=${secs}s"
+    len=${#STEP_OUT}
+    if [ -n "$OUT_FILE" ]; then
+      mkdir -p "$(dirname "$OUT_FILE")" 2>/dev/null || true
+      printf '%s\n' "$STEP_OUT" > "$OUT_FILE"
+      echo "$meta saved=$OUT_FILE chars=$len"
+      printf '%s\n' "${STEP_OUT:0:1500}"
+      [ "$len" -gt 1500 ] && echo "... [truncated; full output saved to $OUT_FILE]"
+      exit 0
+    fi
+    if [ "$MAX_CHARS" -gt 0 ] && [ "$len" -gt "$MAX_CHARS" ]; then
+      spill=$(mktemp /tmp/delegate-out-XXXXXX.txt)
+      printf '%s\n' "$STEP_OUT" > "$spill"
+      head_len=$(( MAX_CHARS * 7 / 10 ))
+      tail_len=$(( MAX_CHARS - head_len ))
+      echo "$meta saved=$spill chars=$len truncated=true"
+      printf '%s\n' "${STEP_OUT:0:$head_len}"
+      echo "... [$((len - MAX_CHARS)) chars omitted; full output at $spill] ..."
+      printf '%s\n' "${STEP_OUT:$((len - tail_len))}"
+      exit 0
+    fi
+    echo "$meta"
+    printf '%s\n' "$STEP_OUT"
+    exit 0
+  fi
+
   if [ $rc -eq 127 ]; then echo "[$ag] not installed" >&2
-  elif printf '%s' "$out" | grep -Eqi "$QUOTA_RX"; then echo "[$ag] quota/auth/network problem, trying next" >&2
-  else echo "[$ag] failed: $(printf '%s' "$out" | tail -c 400)" >&2; fi
+  elif printf '%s' "$STEP_OUT" | grep -Eqi "$QUOTA_RX"; then echo "[$ag] ($sm) quota/auth/network/model problem, trying next" >&2
+  else echo "[$ag] ($sm) failed (exit $rc): $(printf '%s' "$STEP_OUT" | tail -c 400)" >&2; fi
 done
 exit 3
