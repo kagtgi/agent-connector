@@ -3,6 +3,7 @@ param(
   [ValidateSet('auto','agy','codex','opencode','gemini')][string]$Agent = 'auto',
   [ValidateSet('read','write','turbo')][string]$Mode = 'read',
   [switch]$SkipPermissions,
+  [switch]$Resume,
   [string]$Dir = (Get-Location).Path,
   [string]$Model = '',
   [string]$Answers = ''
@@ -21,6 +22,7 @@ function Invoke-Agy {
   $m = if ($Model) { $Model } else { $AgyModel }
   $a = @('--model',$m,'--mode',$(switch ($Mode) { 'write' {'accept-edits'} 'turbo' {'auto'} default {'plan'} }),'--print-timeout','600s')
   if ($SkipPermissions) { $a += '--dangerously-skip-permissions' }  # ONLY when the user explicitly asked
+  if ($Resume) { $a += '--continue' }
   $a += @('-p',$Prompt)
   Push-Location $Dir
   try { $out = & $AgyExe @a 2>&1 | Out-String; $code = $LASTEXITCODE } finally { Pop-Location }

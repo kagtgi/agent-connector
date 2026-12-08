@@ -5,9 +5,9 @@
 # Exit: 0 ok | 3 no agent answered | 4 blocked on a permission | 5 helper asked a QUESTION (answer it, rerun with -A "answers").
 set +u  # macOS bash 3.2: empty arrays break under set -u
 AGENT=auto MODE=read DIR=$PWD MODEL="" SKIP=0 PROMPT=""
-ANSWERS=""
-while getopts "a:m:d:M:p:A:S" o; do
-  case $o in a) AGENT=$OPTARG;; m) MODE=$OPTARG;; d) DIR=$OPTARG;; M) MODEL=$OPTARG;; p) PROMPT=$OPTARG;; A) ANSWERS=$OPTARG;; S) SKIP=1;; *) exit 2;; esac
+ANSWERS="" RESUME=0
+while getopts "a:m:d:M:p:A:SR" o; do
+  case $o in a) AGENT=$OPTARG;; m) MODE=$OPTARG;; d) DIR=$OPTARG;; M) MODEL=$OPTARG;; p) PROMPT=$OPTARG;; A) ANSWERS=$OPTARG;; S) SKIP=1;; R) RESUME=1;; *) exit 2;; esac
 done
 [ -n "$PROMPT" ] || { echo "missing -p PROMPT" >&2; exit 2; }
 case $MODE in read|write|turbo) ;; *) echo "bad mode" >&2; exit 2;; esac
@@ -37,6 +37,7 @@ run_agy() {
   case $MODE in write) mode=accept-edits;; turbo) mode=auto;; *) mode=plan;; esac
   local args=(--model "$m" --mode "$mode" --print-timeout 600s)
   [ "$SKIP" = 1 ] && args+=(--dangerously-skip-permissions)
+  [ "$RESUME" = 1 ] && args+=(--continue)
   ( cd "$DIR" && "$exe" "${args[@]}" -p "$PROMPT" ) 2>&1
 }
 run_codex() {

@@ -1,4 +1,4 @@
-# agent-connector  `v1.1.0`
+# agent-connector  `v1.2.0`
 
 A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS) that lets Claude hand work to other local AI coding CLIs, so you **save Claude quota** and **finish tasks faster**: Antigravity `agy` (Gemini 4 Hydrogen / Neon), OpenAI Codex and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
@@ -66,6 +66,9 @@ Exit codes: `0` ok, `3` no agent answered, `4` blocked on a permission, `5` help
 
 ## Turbo and approvals
 "Turbo" is an Antigravity app preset; the CLI equivalent is `--mode auto` (it may be unavailable on some accounts, in which case agy warns and uses its default mode). Helpers run headless and cannot ask questions: when one is blocked (exit code 4) Claude shows you what was blocked and asks before escalating. `--dangerously-skip-permissions` (`-SkipPermissions` / `-S`) is used only when you explicitly ask. Claude never approves its own permission prompts for you.
+
+## The loop
+Claude does not delegate once and stop. It runs a loop: delegate -> read -> verify (tests, diff) -> decide (accept, send a short follow-up with what is wrong, ask another agent to review, or take over) until every subtask is done. Follow-ups to agy keep context with `-Resume` / `-R`. Limits: 6 rounds per subtask, about 12 helper calls per request; it stops and asks you when stuck or unclear.
 
 ## Progress and questions
 Long jobs run in the background; Claude tells you in one line what was delegated and to whom, and relays status when done. Helpers never guess: if information is missing they return a question (exit code 5). Claude answers it from context when it safely can, otherwise it asks you in Claude Code Desktop (an `AskUserQuestion` prompt with the helper's options) and reruns the helper with your answer (`-Answers` / `-A`). Permission blocks are asked the same way.
