@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.0 - 2026-12-10
+Unified orchestration: category routing across paid and free pools, one git worktree per writer, Claude subagents, and OpenCode agents.
+- **Worktree isolation (Orca-style):** `scripts/wt.ps1` / `wt.sh` (`new | list | diff | remove`) give each writer its own worktree (`agent/<cli>/<task>`, path `<repo>.wt/<cli>-<task>`). New `-Isolate <slug>` (`-I` in bash) runs ANY agent inside such a worktree and adds `wt=<path>` to the response header. Replaces the codex-only `-Worktree` flag (kept for compatibility).
+- **Category routing (oh-my-openagent-style):** `references/routing.md` maps explore / quick / build / code-heavy / deep / review / writing to paid pool (Claude Code, Codex, agy) or free pool (OpenCode), with concurrency caps, escalation rules, "workers cannot re-delegate", and writer != reviewer family.
+- **Claude Code subagents:** `agents/scout.md` (Haiku, read-only), `agents/builder.md` (Sonnet, `isolation: worktree`), `agents/critic.md` (Sonnet, read-only). Installers copy them to `~/.claude/agents/` without overwriting existing files.
+- **OpenCode agents:** `-OcAgent <name>` (`-G` in bash) runs a named OpenCode agent; `references/opencode-agents.jsonc` is a ready-to-merge template (`explore`, `quick`, `deep`) in V1 syntax. Not applied automatically.
+- **Isolation rules:** `references/isolation.md` (ownership of paths, task ledger, lifecycle new -> dispatch -> diff -> review -> merge -> remove, manual continuation rule).
+- Safety note: OpenCode is always run as `opencode run --standalone` (private server) so a V2 CLI does not touch a V1 Desktop's background service.
+- README architecture figure redrawn for v2 (`assets/`, source `assets/src/architecture.py`).
+- Tested: `wt.ps1` and `wt.sh` (new/diff/list/remove, bad-slug and dirty-tree refusals), `-Isolate` / `-I` path with an unavailable agent (exit 3), `delegate.sh` syntax (`bash -n`). Not exercised live in this release: `-OcAgent`, subagent files, and real paid-agent runs with `-Isolate`.
+
 ## 1.3.0 - 2026-12-08
 - Semantic routing profiles (`-Profile` / `-P`): `fast`, `balanced`, `code`, `deep`, `review`, `claude-agy`, and `free` across 4 separate quota pools (Antigravity Gemini, Antigravity Claude/GPT, OpenAI Codex, and OpenCode free models).
 - Clean JSON parsing for `agy` (`--output-format json --disable-slash-commands`) and `opencode` (`--format json`), separating stderr from stdout and fixing false-positive `Error:` failures in OpenCode.

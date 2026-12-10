@@ -1,0 +1,43 @@
+// OpenCode multi-agent template (V1 syntax) - NOT applied automatically.
+// Merge the "agent" entries below into ~/.config/opencode/opencode.jsonc by hand (keep the existing "reviewer").
+//
+// SAFETY: if your OpenCode CLI is V2 while Desktop is V1, the V2 CLI may migrate the shared DB. delegate.ps1 always calls
+// `opencode run --standalone` (private server, not the background service). Avoid bare `opencode`, `serve`, `models`,
+// `attach` unless you know it is safe.
+//
+// MODEL IDs: replace every <...> placeholder with a real provider/model id. Do NOT guess:
+//   - Gemini API (needs GEMINI_API_KEY): the id must be listed by the provider; check opencode's model list for the `google` provider
+//     (only after the safety question above is settled) or reuse an id you already run. Gemini API is only free on the free tier.
+//   - DeepSeek: without DEEPSEEK_API_KEY stay on the id delegate.ps1 already uses: opencode/deepseek-v4.1-flash-free.
+//     To use the paid DeepSeek API the user must add a key (never commit it).
+{
+  "agent": {
+    // free pool, read-only: map code, find usages
+    "explore": {
+      "description": "Fast read-only codebase explorer. Returns path:line citations, never edits.",
+      "mode": "subagent",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "temperature": 0.1,
+      "prompt": "You are a read-only code explorer. Search narrowly, read only needed hunks, answer in <= 25 lines with path:line for every claim. You cannot edit files or launch other agents.",
+      "permission": { "edit": "deny", "bash": { "*": "deny", "git status*": "allow", "git diff*": "allow", "git log*": "allow", "git show*": "allow" } }
+    },
+    // free pool, writer: small bounded changes inside its own worktree
+    "quick": {
+      "description": "Small bounded change with a known fix, boilerplate, tests. Works only in the directory it is started in.",
+      "mode": "subagent",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "temperature": 0.2,
+      "prompt": "You implement a small, fully specified change. Touch only files named in SCOPE. Run the stated test command and report its real output. Never push or run destructive commands. You cannot launch other agents."
+    },
+    // Gemini-API-backed deeper helper; set the model once verified
+    "deep": {
+      "description": "Harder analysis or multi-file change when the free model is not enough.",
+      "mode": "subagent",
+      "model": "<google/gemini-model-id-verified-by-user>",
+      "temperature": 0.2,
+      "prompt": "You handle harder analysis or implementation. Stay inside SCOPE, cite path:line, run the stated tests, report real output only. You cannot launch other agents."
+    }
+  }
+}
+// Call from the router:  pwsh scripts/delegate.ps1 -Agent opencode -OcAgent explore -Mode read -Prompt "..."
+// Add "multi-agent-delegate" to permission.skill in opencode.jsonc ONLY if you want this skill visible inside opencode (all skills are denied by default there).

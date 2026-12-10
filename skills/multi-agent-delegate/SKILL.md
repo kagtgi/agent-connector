@@ -1,9 +1,18 @@
 ---
 name: multi-agent-delegate
-description: Delegate heavy, token-intensive, or parallel subtasks to local AI CLIs (Antigravity `agy` with Gemini 4 Hydrogen/Carbon/Neon + Antigravity Claude pool, OpenAI `codex`, `opencode`) to minimize Claude Code quota usage while maximizing output quality on Windows and macOS/Linux. Use proactively for bulk file reading/repo mapping, log/doc analysis, boilerplate/test generation, isolated multi-file refactors, independent cross-model code review, parallel subtasks, or whenever the user mentions antigravity, agy, gemini, hydrogen, carbon, neon, codex, opencode, quota, or "dùng agent phụ / tiết kiệm quota".
+description: Delegate heavy, token-intensive, or parallel subtasks to local AI CLIs (Antigravity `agy` with Gemini 4 Hydrogen/Carbon/Neon + Antigravity Claude pool, OpenAI `codex`, `opencode`) to minimize Claude Code quota usage while maximizing output quality on Windows and macOS/Linux. Use proactively for bulk file reading/repo mapping, log/doc analysis, boilerplate/test generation, isolated multi-file refactors, independent cross-model code review, parallel subtasks, or whenever the user mentions antigravity, agy, gemini, hydrogen, carbon, neon, codex, opencode, quota, or "dùng agent phụ / tiết kiệm quota". v2 adds unified orchestration: category routing across paid/free pools, one-worktree-per-writer isolation (Orca-style), Claude subagents (scout haiku / builder sonnet / critic sonnet), and OpenCode sub-agents; trigger also on worktree, parallel agents, orchestrate, subagent, haiku, sonnet, omo, orca.
 ---
 
-# Multi-Agent Delegate v1.3.0 (Quota-Optimal Orchestration)
+# Multi-Agent Delegate v2.0.0 (Unified Orchestration)
+
+## 0. Unified workspace in 6 lines
+- **Orchestrator = this Claude Code session**: plans, splits, verifies, integrates. Helpers never spawn helpers.
+- **Paid pool** (Claude Code + subagents, `codex`, `agy`): architecture, hard reasoning, multi-file code, final review. **Free pool** (`opencode`): explore, bulk reading, drafts, quick fixes.
+- **Pick a category, not a model**: explore / quick / build / code-heavy / deep / review / writing -> see `references/routing.md`.
+- **Readers share the checkout; every writer gets its own git worktree** (`-Isolate <slug>`, `scripts/wt.ps1`, or the `builder` subagent) and owns disjoint paths -> see `references/isolation.md`.
+- **Claude subagents** in `~/.claude/agents/`: `scout` (haiku, read-only), `builder` (sonnet, own worktree), `critic` (sonnet, read-only). Prefer them for small/medium work; use CLI helpers when you need another model family or another quota pool.
+- **Plan -> delegate -> verify -> integrate -> clean up.** Writer != reviewer family. No auto-merge, no push. OpenCode sub-agent template: `references/opencode-agents.jsonc` (not auto-applied).
+- **Safety:** If your OpenCode Desktop (V1) and CLI (V2) share data, always go through `delegate` (it uses `opencode run --standalone`, a private server) and avoid bare `opencode serve/models/attach` unless you know it is safe.
 
 Claude Code is the **architect, integrator, and verifier**. Never spend Claude Opus quota reading dozens of files, writing boilerplate/tests, or drafting long analyses when a headless helper CLI can do it faster on separate quota pools.
 
@@ -19,7 +28,9 @@ Key options (PowerShell / bash):
 - `-Mode` / `-m`: `read` (default) | `write` | `turbo`.
 - `-Dir` / `-d`: project root; `-Model` / `-M`: override model; `-Effort` / `-E`: `low | medium | high | xhigh`.
 - `-ConversationId` / `-C <id>`: resume a **specific** `agy`/`opencode` session from the header `conv=<id>` (safe for parallel jobs; prefer over `-Resume`/`-R`).
-- `-Worktree` / `-W`: run `codex` in an isolated Git worktree (safe parallel writes).
+- `-Isolate <slug>`: (write/turbo only) create worktree `agent/<cli>/<slug>` via `wt.ps1` and run ANY agent inside it; header adds `wt=<path>`. Preferred over the codex-only `-Worktree`. Bash: `-I <slug>` and `-G <agent>`. Manage worktrees with `scripts/wt.ps1 new|list|diff|remove` (bash: `wt.sh new|list|diff|remove <task> <cli> <repo>`).
+- `-OcAgent <name>`: with `-Agent opencode`, run a named OpenCode agent (`--agent`), e.g. `explore`, `quick` once defined in opencode config.
+- `-Worktree` / `-W`: legacy codex-only worktree flag (untested; use `-Isolate`).
 - `-PromptFile` / `-f <path>`: read long brief (>10k chars) from file (avoids quoting/length limits).
 - `-OutFile` / `-O <path>`: write full output to file, return only 1.5k preview + path (saves Claude input tokens). Auto-spills to temp file above `-MaxChars` (`16000` default; `0` disables).
 - `-Answers` / `-A`: authoritative answers for a previous `QUESTION`; `-Timeout` / `-T`: seconds (default `600`); `-SkipPermissions` / `-S`: **ONLY if user explicitly asks**.

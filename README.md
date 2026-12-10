@@ -1,10 +1,12 @@
-# agent-connector  `v1.3.0`
+# agent-connector  `v2.0.0`
 
 A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS/Linux) that lets Claude hand heavy, parallel, or token-intensive work to other local AI coding CLIs, so you **save 60–80% Claude quota** while **keeping output quality high**: Antigravity `agy` (Gemini 4 Hydrogen / Carbon / Neon + Antigravity's separate Claude pool), OpenAI Codex, and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
 ![architecture](assets/architecture.png)
 
 Claude stays the orchestrator (plan, decide, integrate, verify). Bulk reading, repo mapping, boilerplate, tests, multi-file refactors, and independent cross-model reviews go to the helpers.
+
+**New in v2:** pick a *category* instead of a model (explore / quick / build / deep / review), run every writer in its **own git worktree**, use bundled **Claude subagents** (`scout` Haiku, `builder` Sonnet, `critic` Sonnet), and add free-pool **OpenCode agents**. Ideas borrowed from [Orca](https://github.com/stablyai/orca) (worktree per agent) and [oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) (category routing, plan -> delegate -> verify).
 
 ## Routing profiles & agents
 
@@ -20,6 +22,23 @@ Claude stays the orchestrator (plan, decide, integrate, verify). Bulk reading, r
 
 You need at least one CLI installed and logged in. Check what your account can use: `agy models`, `agy usage`, `opencode models`. Override defaults with `DELEGATE_AGY_MODEL`, `DELEGATE_CODEX_MODEL`, `DELEGATE_OPENCODE_MODEL`.
 
+## Categories, pools, isolation (v2)
+
+| Category | Primary | Fallbacks |
+|---|---|---|
+| `explore` (where is X, map, summarize) | subagent `scout` (Haiku) | `-Profile free`, `-Profile fast` |
+| `quick` (boilerplate, known small fix) | `-Profile free` (OpenCode) | subagent `builder` |
+| `build` (bounded change + tests) | subagent `builder` (Sonnet, own worktree) | `-Profile code` |
+| `code-heavy` (multi-file refactor) | `-Profile code` (Codex) | agy Claude Sonnet, `builder` |
+| `deep` (hard bug, architecture, security) | `-Profile deep` | `-Profile claude-agy`, Claude main session |
+| `review` | subagent `critic` or `-Profile review` | the other model family than the writer |
+| `writing` | `-Profile balanced` | `-Profile free` |
+
+- **Paid pool:** Claude Code, Codex, `agy`. **Free pool:** OpenCode. Caps: 3 paid and 5 free helpers in flight, 1 writer per worktree.
+- **One writer per worktree** (`agent/<cli>/<task>`, `<repo>.wt/<cli>-<task>`); readers share the checkout; two writers never own the same file; writer != reviewer family; no auto-merge, no push.
+- Helpers cannot spawn helpers. A cheaper category that fails twice escalates one level.
+- Details: [`references/routing.md`](skills/multi-agent-delegate/references/routing.md), [`references/isolation.md`](skills/multi-agent-delegate/references/isolation.md), OpenCode template [`references/opencode-agents.jsonc`](skills/multi-agent-delegate/references/opencode-agents.jsonc).
+
 ## Install
 
 **Windows** (PowerShell 7):
@@ -34,6 +53,8 @@ brew install --cask antigravity-cli       # or: curl -fsSL https://antigravity.g
 git clone https://github.com/kagtgi/agent-connector
 bash agent-connector/install.sh
 ```
+The installers also copy the three subagents (`scout`, `builder`, `critic`) to `~/.claude/agents/` and never overwrite files that already exist there.
+
 Open a new Claude Code session (desktop or CLI), then check live helper availability and quota pools in parallel:
 ```powershell
 pwsh -NoProfile -File ~/.claude/skills/multi-agent-delegate/scripts/probe.ps1          # Windows (add -Quick for 0-token check)
@@ -53,13 +74,13 @@ Manual run:
 # Windows
 pwsh -NoProfile -File ~/.claude/skills/multi-agent-delegate/scripts/delegate.ps1 -Profile fast -Mode read -Dir "D:\project" -Prompt "Map the architecture with path:line citations"
 pwsh -NoProfile -File ~/.claude/skills/multi-agent-delegate/scripts/delegate.ps1 -Profile review -Mode read -Dir "D:\project" -Prompt "Audit the uncommitted git diff for bugs"
-pwsh -NoProfile -File ~/.claude/skills/multi-agent-delegate/scripts/delegate.ps1 -Profile code -Mode write -Worktree -Dir "D:\project" -Prompt "Add unit tests for auth.py and run pytest"
+pwsh -NoProfile -File ~/.claude/skills/multi-agent-delegate/scripts/delegate.ps1 -Profile code -Mode write -Isolate add-auth-tests -Dir "D:\project" -Prompt "Add unit tests for auth.py and run pytest"
 ```
 ```bash
 # macOS / Linux
 bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -P fast -m read -d ~/project -p "Map the architecture with path:line citations"
 bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -P review -m read -d ~/project -p "Audit the uncommitted git diff for bugs"
-bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -P code -m write -W -d ~/project -p "Add unit tests for auth.py and run pytest"
+bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -P code -m write -I add-auth-tests -d ~/project -p "Add unit tests for auth.py and run pytest"
 ```
 
 | Mode | agy | codex | opencode |
@@ -68,7 +89,9 @@ bash ~/.claude/skills/multi-agent-delegate/scripts/delegate.sh -P code -m write 
 | `write` | `--mode accept-edits` | `workspace-write` | `--auto` |
 | `turbo` | `--mode auto` | `--approve-for-me` | `--auto` |
 
-Useful flags: `-ConversationId` / `-C <id>` (resume a specific `conv=<id>` safely during parallel runs), `-PromptFile` / `-f`, `-OutFile` / `-O` (save long output to disk and return a compact preview), `-MaxChars` / `-L` (auto-spill cap, default `16000`), `-Effort` / `-E` (`low|medium|high|xhigh`), `-Worktree` / `-W` (Codex isolated Git worktree), `-Timeout` / `-T`.
+Useful flags: `-ConversationId` / `-C <id>` (resume a specific `conv=<id>` safely during parallel runs), `-PromptFile` / `-f`, `-OutFile` / `-O` (save long output to disk and return a compact preview), `-MaxChars` / `-L` (auto-spill cap, default `16000`), `-Effort` / `-E` (`low|medium|high|xhigh`), `-Isolate <slug>` / `-I` (run any agent in its own git worktree; header shows `wt=<path>`), `-OcAgent <name>` / `-G` (named OpenCode agent), `-Worktree` / `-W` (legacy, Codex only), `-Timeout` / `-T`.
+
+Worktree helper: `wt.ps1 new|list|diff|remove -Task <slug> -Cli <cli> -Repo <dir>` (bash: `wt.sh new|list|diff|remove <task> <cli> <repo>`); `diff -OutFile` writes the diff for a reviewer.
 
 Exit codes: `0` ok, `2` bad args, `3` no agent answered, `4` blocked on a permission, `5` helper asked a question.
 
@@ -83,6 +106,8 @@ Long jobs run in the background; Claude tells you in one line what was delegated
 
 ## Platform notes
 - Windows scripts were tested end to end on Windows 11 (all 4 quota pools, UTF-8, `-ConversationId` resume, `-PromptFile`/`-OutFile`, exit 0/3/5 checks, and false-positive guards). The macOS/Linux scripts were syntax-checked (`bash -n`) with Unix `LF` line endings; issues on real macOS/Linux are welcome.
+- `wt.ps1`, `wt.sh`, and the `-Isolate` path were tested on Windows 11 / Git Bash with throwaway repos. `-OcAgent`, the subagent files, and paid-agent runs inside worktrees were not exercised live for this release.
+- OpenCode is always run as `opencode run --standalone` (private server). If your OpenCode CLI is V2 and Desktop is V1, avoid bare `opencode serve/models/attach` unless you know it is safe.
 - The old standalone Gemini CLI is rejected by Google. The scripts find the real Antigravity CLI by executable/capability and skip the stale npm `agy.cmd` shim.
 - Diagram source: `assets/src/architecture.py` (needs the paper-visualization skill's `figkit`; the PNG/SVG/PDF are committed).
 

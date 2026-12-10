@@ -9,6 +9,8 @@ param(
   [switch]$Resume,
   [string]$ConversationId = '',
   [switch]$Worktree,
+  [string]$Isolate = '',
+  [string]$OcAgent = '',
   [string]$Dir = (Get-Location).Path,
   [string]$Model = '',
   [string]$Answers = '',
@@ -38,7 +40,22 @@ if (-not (Test-Path -LiteralPath $Dir)) {
   [Console]::Error.WriteLine("[delegate] Dir not found: $Dir"); exit 2
 }
 
-$AgyModel      = if ($env:DELEGATE_AGY_MODEL)      { $env:DELEGATE_AGY_MODEL }      else { 'gemini-4-hydrogen-high' }
+# -Isolate <task-slug>: give this writer its own git worktree (agent/<cli>/<slug>) for ANY agent; -Dir becomes that worktree.
+$IsolatedDir = ''
+if ($Isolate) {
+  if ($Mode -eq 'read') {
+    [Console]::Error.WriteLine('[delegate] -Isolate ignored in read mode (readers share the checkout)')
+  } else {
+    $cliSlug = if ($Agent -ne 'auto') { $Agent } elseif ($Profile) { $Profile } else { 'agent' }
+    $wtOut = & (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $PSScriptRoot 'wt.ps1') new -Task $Isolate -Cli $cliSlug -Repo $Dir
+    if ($LASTEXITCODE -ne 0 -or -not $wtOut) { [Console]::Error.WriteLine('[delegate] worktree creation failed'); exit 2 }
+    $Dir = (@($wtOut) | Select-Object -Last 1).ToString().Trim()
+    $IsolatedDir = $Dir
+    [Console]::Error.WriteLine("[progress] isolated worktree: $Dir")
+  }
+}
+
+$AgyModel      = if ($env:DELEGATE_AGY_MODEL)     { $env:DELEGATE_AGY_MODEL }      else { 'gemini-4-hydrogen-high' }
 $CodexModel    = if ($env:DELEGATE_CODEX_MODEL)    { $env:DELEGATE_CODEX_MODEL }    else { 'gpt-6-luna' }
 $OpenCodeModel = if ($env:DELEGATE_OPENCODE_MODEL) { $env:DELEGATE_OPENCODE_MODEL } else { 'opencode/deepseek-v4.1-flash-free' }
 
@@ -152,6 +169,7 @@ function Invoke-OpenCode([string]$targetModel, [string]$targetEffort) {
   $m = if ($targetModel) { $targetModel } else { $OpenCodeModel }
   $a = @('run', '--standalone', '--format', 'json', '-m', $m)
   if ($Mode -ne 'read') { $a += '--auto' }
+  if ($OcAgent) { $a += @('--agent', $OcAgent) }
   if ($ConversationId) { $a += @('--session', $ConversationId) }
   elseif ($Resume) { $a += '--continue' }
 
@@ -287,6 +305,7 @@ foreach ($step in $plan) {
     if ($r.Model) { $meta += " model=$($r.Model)" }
     if ($r.Conv)  { $meta += " conv=$($r.Conv)" }
     $meta += " time=${secs}s"
+    if ($IsolatedDir) { $meta += " wt=$IsolatedDir" }
 
     $body = $r.Out.TrimEnd()
     if ($OutFile) {

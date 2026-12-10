@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws assets/architecture.{png,svg,pdf} for agent-connector v1.3.0 using paper-visualization figkit.
+"""Draws assets/architecture.{png,svg,pdf} for agent-connector v2.0.0 using paper-visualization figkit.
 
     python assets/src/architecture.py --skill <path to paper-visualization> --out assets
 """
@@ -36,8 +36,8 @@ c4x, c4w = 145.5, 30.5    # 145.5..176.0 Verify & Loop (7.5 mm gutter for collec
 # Step headers on a single baseline
 headers = (
     (c1x, 'Orchestrate', BLUE_C),
-    (c2x, 'Route & Cap', GREY),
-    (c3x, 'External Pools', TEAL_C),
+    (c2x, 'Route & Isolate', GREY),
+    (c3x, 'Paid + Free Pools', TEAL_C),
     (c4x, 'Verify & Loop', BLUE_C),
 )
 for idx, (x, title, col) in enumerate(headers, 1):
@@ -62,12 +62,17 @@ top_y = 16.0
 bot_y = 76.5
 
 # -- 1. Orchestrate (Claude Code + Human Gate) --------------------------------
-cc_y, cc_h = top_y, 22.0
+cc_y, cc_h = top_y, 18.5
 three_line(c1x, cc_y, c1w, cc_h,
-           'Claude Code', 'architect · planner', '4-line brief · parallel',
+           'Claude Code', 'plan · split · verify', 'category, not model',
            BLUE_C, BLUE_FILL, BLUE_C, lw=0.9)
 
-hg_h = 20.5
+sa_y, sa_h = cc_y + cc_h + 4.0, 17.5
+three_line(c1x, sa_y, c1w, sa_h,
+           'Claude subagents', 'scout · critic · builder', 'haiku · sonnet · sonnet',
+           BLUE_C, '#FFFFFF', BLUE_C, lw=0.7)
+
+hg_h = 15.5
 hg_y = bot_y - hg_h
 three_line(c1x, hg_y, c1w, hg_h,
            'Human Gate', 'AskUserQuestion', 'exit 4 blocked · exit 5 Q',
@@ -75,8 +80,8 @@ three_line(c1x, hg_y, c1w, hg_h,
 
 # Human Gate -> Claude Code (user answer / approval)
 c1_mid = c1x + c1w / 2
-kit.arrow(d, [(c1_mid, hg_y), (c1_mid, cc_y + cc_h + 0.6)],
-          'inference', 'allow / answer', side='right', size=SMALL)
+kit.arrow(d, [(c1_mid, hg_y), (c1_mid, sa_y + sa_h + 0.6)],
+          'inference', 'answer', side='right', size=SMALL)
 
 # -- 2. Route & Cap (container + 3 stacked control layers) --------------------
 d.ax.add_patch(FancyBboxPatch(
@@ -90,10 +95,10 @@ pad = 2.0
 iw = c2w - 2 * pad
 ix = c2x + pad
 two_line(ix, top_y + 6.5, iw, 15.0,
-         'Profile Routing', 'fast · balanced · code · deep · review',
+         'Category Routing', 'explore · build · deep · review',
          GREY, GREY_FILL, INK, lw=0.7)
 two_line(ix, top_y + 24.5, iw, 14.5,
-         'Modes & Isolation', 'read · write · turbo · --worktree',
+         'Worktree Isolation', '-Isolate · wt.ps1 · 1 writer each',
          GREY, '#FFFFFF', INK, lw=0.65)
 two_line(ix, top_y + 42.0, iw, 15.5,
          'Token & Protocol Guard', 'JSON · protocol.txt · OutFile / 16k',
@@ -111,10 +116,10 @@ kit.arrow(d, [(c2x, exc_y), (c1x + c1w + 0.5, exc_y)],
 
 # -- 3. External Pools (4 independent quota pools, 0 Claude Code quota) -------
 pools = (
-    ('1  agy · Gemini Pool', 'Hydrogen · Carbon · Neon'),
-    ('2  agy · Claude Pool', 'Sonnet 5.5 · Opus 5.5 (separate)'),
-    ('3  OpenAI Codex', 'gpt-6-luna · --worktree'),
-    ('4  OpenCode Free', 'deepseek-v4.1-flash-free'),
+    ('1  agy · Gemini  (paid)', 'Hydrogen · Carbon · Neon'),
+    ('2  agy · Claude  (paid)', 'Sonnet 5.5 · Opus 5.5'),
+    ('3  OpenAI Codex  (paid)', 'gpt-6-luna · own worktree'),
+    ('4  OpenCode  (free)', 'explore · quick · DeepSeek free'),
 )
 ph = 11.5
 pgap = (bot_y - top_y - 4 * ph) / 3.0  # exact alignment to bot_y = 76.5
@@ -147,7 +152,7 @@ vh = 17.0
 two_line(c4x, top_y, c4w, vh, 'Claude Verifies', 'integrates · decides',
          BLUE_C, BLUE_FILL, BLUE_C, lw=0.9)
 
-checks = ('targeted diff', 'tests & lint', 'cross-review')
+checks = ('worktree diff', 'tests & lint', 'critic != writer')
 ch = 11.0
 cgap = 3.0
 c_start = bot_y - (len(checks) * ch + (len(checks) - 1) * cgap)  # aligns to bot_y = 76.5
@@ -167,10 +172,10 @@ d.ax.add_line(Line2D([bus_out, bus_out], [d.Y(y_first), d.Y(y_last)],
 kit.arrow(d, [(bus_out, vy), (c4x - 0.5, vy)], 'conditioning', color=TEAL_C)
 
 # Top multi-round feedback rail (Verify -> Claude Code, teal solid)
-rail_y = 11.2
+rail_y = 13.4
 c4_mid = c4x + c4w / 2
 kit.arrow(d, [(c4_mid, top_y), (c4_mid, rail_y), (c1_mid, rail_y), (c1_mid, cc_y - 0.5)],
-          'conditioning', 'JSON + conv_id follow-up · final answer',
+          'conditioning', 'delta follow-up · merge · final answer',
           side='above', size=SMALL, color=TEAL_C, text_color=TEAL_C)
 
 # -- Legend line (spaced from measured ink) -----------------------------------
@@ -178,7 +183,7 @@ lx = 4.0
 ly = H - 4.0
 legend_items = (
     (DARK, '-', 'dispatch / user reply'),
-    (TEAL_C, '-', 'compact JSON return & conv_id loop'),
+    (TEAL_C, '-', 'compact return & conv_id loop'),
     (ORANGE, (0, (2.4, 1.6)), 'quota fallback / exit 4–5 gate'),
 )
 for color, ls, text in legend_items:
@@ -188,28 +193,25 @@ for color, ls, text in legend_items:
     lx = kit.ink(c, t)[2] + 5.5
 
 caption = (
-    '**agent-connector v1.3.0 keeps Claude Code as the orchestrator while offloading heavy '
-    'subtasks across four independent external quota pools.** '
-    '(1) Orchestrate: Claude Code scopes each subtask with a concise four-line brief and pauses '
-    'at a human gate (`AskUserQuestion`) whenever a helper hits a permission block (exit 4) or '
-    'asks a clarifying question (exit 5). '
-    '(2) Route & Cap: the cross-platform router (`delegate.ps1` / `delegate.sh`) selects a '
-    'semantic profile (`fast`, `balanced`, `code`, `deep`, `review`, `claude-agy`, or `free`), '
-    'execution mode (`read`, `write`, `turbo`, or `--worktree`), and token-cap guards '
-    '(structured JSON stdout, `protocol.txt`, `-OutFile`, and 16k auto-spill). '
-    '(3) External Pools: work executes on Antigravity Gemini, Antigravity Claude, OpenAI Codex, '
-    'or OpenCode free models, falling through automatically on quota, rate-limit, or network '
-    'errors at zero Claude Code quota cost. '
-    '(4) Verify & Loop: Claude inspects targeted diffs, runs tests, and optionally triggers a '
-    'cross-model review before sending a delta follow-up via `conv_id` or returning the final '
-    'answer. Blue marks orchestration and verification, grey the router and protocol layer, '
-    'teal external helper pools and compact returns, and orange exception or human-approval paths. '
-    'Conceptual architecture diagram; no measured benchmark values.'
+    '**agent-connector v2.0.0 keeps Claude Code as the orchestrator and splits work by category across '
+    'paid and free quota pools, with one git worktree per writer.** '
+    '(1) Orchestrate: Claude Code plans, splits, and verifies; Claude subagents handle small jobs '
+    '(`scout` on Haiku, read-only; `builder` on Sonnet in its own worktree; `critic` on Sonnet, read-only). '
+    'A human gate (`AskUserQuestion`) opens on a permission block (exit 4) or a helper question (exit 5). '
+    '(2) Route & Isolate: the router (`delegate.ps1` / `delegate.sh`) maps a category (`explore`, `quick`, '
+    '`build`, `deep`, `review`) to a profile and mode, gives each writer a worktree (`-Isolate`, `wt.ps1`), '
+    'and caps output (JSON, `protocol.txt`, `-OutFile`, 16k auto-spill). '
+    '(3) Paid + Free Pools: work runs on Antigravity Gemini, Antigravity Claude, or OpenAI Codex (paid), '
+    'or OpenCode with DeepSeek free (free), falling through on quota, rate-limit, or network errors. '
+    '(4) Verify & Loop: Claude checks the worktree diff, runs tests, and asks a reviewer from a different '
+    'model family before merging; follow-ups send only the delta via `conv_id`. '
+    'Blue marks orchestration and verification, grey the router layer, teal helper pools and compact returns, '
+    'and orange exception or approval paths. Conceptual architecture diagram; no measured benchmark values.'
 )
 
 kit.finish(c, a.out, 'architecture', caption, {
     'font_file': font,
     'data_source': None,
-    'version': '1.3.0',
+    'version': '2.0.0',
     'palette': {'colors': [BLUE_C, TEAL_C, ORANGE], 'role': 'line'},
 })

@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# agent-connector router v1.3.0 for macOS / Linux (Windows: use delegate.ps1).
+# agent-connector router v2.0.0 for macOS / Linux (Windows: use delegate.ps1).
 # Usage: delegate.sh [-a auto|agy|codex|opencode] [-P fast|balanced|deep|code|review|claude-agy|free]
 #                    [-m read|write|turbo] [-d DIR] [-M MODEL] [-E low|medium|high|xhigh]
-#                    [-C CONV_ID] [-R] [-W] [-O OUT_FILE] [-L MAX_CHARS] [-T TIMEOUT_SEC]
+#                    [-C CONV_ID] [-R] [-W] [-I TASK_SLUG] [-G OPENCODE_AGENT] [-O OUT_FILE] [-L MAX_CHARS] [-T TIMEOUT_SEC]
 #                    [-f PROMPT_FILE] [-A ANSWERS] [-S] [-X] -p "PROMPT"
 # Exit: 0 ok | 2 bad args | 3 no agent answered | 4 permission blocked | 5 helper asked a QUESTION
 set +u  # macOS bash 3.2: empty arrays break under set -u
 
 AGENT=auto PROFILE="" MODE=read DIR=$PWD MODEL="" EFFORT="" SKIP=0 PROMPT="" PROMPT_FILE=""
 ANSWERS="" RESUME=0 CONV_ID="" WORKTREE=0 OUT_FILE="" MAX_CHARS=16000 TIMEOUT=600 RAW=0
+ISOLATE="" OCAGENT="" ISODIR=""
 
-while getopts "a:P:m:d:M:E:p:f:A:C:O:L:T:SRWX" o; do
+while getopts "a:P:m:d:M:E:p:f:A:C:O:L:T:I:G:SRWX" o; do
   case $o in
     a) AGENT=$OPTARG;;
     P) PROFILE=$OPTARG;;
@@ -28,6 +29,8 @@ while getopts "a:P:m:d:M:E:p:f:A:C:O:L:T:SRWX" o; do
     S) SKIP=1;;
     R) RESUME=1;;
     W) WORKTREE=1;;
+    I) ISOLATE=$OPTARG;;
+    G) OCAGENT=$OPTARG;;
     X) RAW=1;;
     *) exit 2;;
   esac
@@ -41,6 +44,16 @@ fi
 [ -n "$PROMPT" ] || { echo "missing -p PROMPT or -f PROMPT_FILE" >&2; exit 2; }
 [ -d "$DIR" ] || { echo "Dir not found: $DIR" >&2; exit 2; }
 case $MODE in read|write|turbo) ;; *) echo "bad mode: $MODE" >&2; exit 2;; esac
+
+# -I <slug>: give this writer its own git worktree (agent/<cli>/<slug>) for ANY agent; DIR becomes that worktree.
+if [ -n "$ISOLATE" ]; then
+  if [ "$MODE" = read ]; then echo "[delegate] -I ignored in read mode (readers share the checkout)" >&2
+  else
+    cli_slug=$AGENT; [ "$AGENT" = auto ] && cli_slug=${PROFILE:-agent}
+    ISODIR=$(bash "$(dirname "$0")/wt.sh" new "$ISOLATE" "$cli_slug" "$DIR") || { echo "[delegate] worktree creation failed" >&2; exit 2; }
+    DIR=$ISODIR; echo "[progress] isolated worktree: $DIR" >&2
+  fi
+fi
 
 AGY_MODEL=${DELEGATE_AGY_MODEL:-gemini-4-hydrogen-high}
 CODEX_MODEL=${DELEGATE_CODEX_MODEL:-gpt-6-luna}
@@ -182,6 +195,7 @@ run_opencode() {
   local m="$1" out_tmp err_tmp
   local args=(run --standalone --format json -m "$m")
   [ "$MODE" != read ] && args+=(--auto)
+  [ -n "$OCAGENT" ] && args+=(--agent "$OCAGENT")
   if [ -n "$CONV_ID" ]; then args+=(--session "$CONV_ID")
   elif [ "$RESUME" = 1 ]; then args+=(--continue); fi
 
@@ -254,6 +268,7 @@ for step in "${PLAN[@]}"; do
     meta="[agent=$ag] model=$sm"
     [ -n "$STEP_CONV" ] && meta="$meta conv=$STEP_CONV"
     meta="$meta time=${secs}s"
+    [ -n "$ISODIR" ] && meta="$meta wt=$ISODIR"
     len=${#STEP_OUT}
     if [ -n "$OUT_FILE" ]; then
       mkdir -p "$(dirname "$OUT_FILE")" 2>/dev/null || true
