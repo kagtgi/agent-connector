@@ -8,7 +8,7 @@
 #              (one git worktree per entry: agent/<cli>/feat-<entry>; compare the diffs, merge the winner yourself)
 #
 # Options: -t TASK_TEXT | -f TASK_FILE | -r ROLES | -d DIR | -m read|write | -I SLUG | -c CRITIQUE_DIR
-#          -s STRATEGY | -o OUT_DIR | -P MAX_PARALLEL (default 3, cap 5) | -T TIMEOUT_SEC
+#          -s STRATEGY | -o OUT_DIR | -P MAX_PARALLEL (default 3, cap 5) | -T TIMEOUT_SEC | -N (skip quota preflight)
 # Entry syntax: role[:agent[@model]]   agent = auto|agy|codex|opencode. Roles live in ../roles/*.md.
 # Exit: 0 at least one entry succeeded, 3 none succeeded, 2 bad usage. board.md in the run dir summarises everything.
 set +u
@@ -17,11 +17,11 @@ SKILL_ROOT=$(cd "$HERE/.." && pwd)
 DELEGATE="$HERE/delegate.sh"
 
 TASK="" TASK_FILE="" ROLES="proposer:opencode,skeptic:opencode" DIR=$PWD MODE=read ISOLATE="" CRITIQUE=""
-STRATEGY="" OUT="" MAXPAR=3 TIMEOUT=600
-while getopts "t:f:r:d:m:I:c:s:o:P:T:" o; do
+STRATEGY="" OUT="" MAXPAR=3 TIMEOUT=600 NOPREFLIGHT=0
+while getopts "t:f:r:d:m:I:c:s:o:P:T:N" o; do
   case $o in
     t) TASK=$OPTARG;; f) TASK_FILE=$OPTARG;; r) ROLES=$OPTARG;; d) DIR=$OPTARG;; m) MODE=$OPTARG;;
-    I) ISOLATE=$OPTARG;; c) CRITIQUE=$OPTARG;; s) STRATEGY=$OPTARG;; o) OUT=$OPTARG;; P) MAXPAR=$OPTARG;; T) TIMEOUT=$OPTARG;;
+    I) ISOLATE=$OPTARG;; c) CRITIQUE=$OPTARG;; s) STRATEGY=$OPTARG;; o) OUT=$OPTARG;; P) MAXPAR=$OPTARG;; T) TIMEOUT=$OPTARG;; N) NOPREFLIGHT=1;;
     *) exit 2;;
   esac
 done
@@ -77,6 +77,21 @@ for spec in "${SPECS[@]}"; do
 done
 [ ${#NAMES[@]} -gt 0 ] || { echo "[panel] no entries" >&2; exit 2; }
 
+# Quota preflight for entries that name agy or codex explicitly (auto entries are checked by the router).
+ESKIP=()
+QJS="$HERE/quota.mjs"
+for i in "${!NAMES[@]}"; do
+  ESKIP[$i]=""
+  [ "$NOPREFLIGHT" = 1 ] && continue
+  command -v node >/dev/null 2>&1 && [ -f "$QJS" ] || continue
+  ag=${EAGENT[$i]}; [ "$ag" = agy ] || [ "$ag" = codex ] || continue
+  qm=${EMODEL[$i]}
+  if [ -z "$qm" ]; then [ "$ag" = agy ] && qm=${DELEGATE_AGY_MODEL:-gemini-4-hydrogen-high} || qm=${DELEGATE_CODEX_MODEL:-gpt-6-luna}; fi
+  o=$(node "$QJS" --check "$ag:$qm" 2>/dev/null); rc=$?
+  if [ $rc -eq 11 ]; then ESKIP[$i]=${o#*: }; echo "[panel] ${NAMES[$i]} ($ag) skipped, quota exhausted: ${ESKIP[$i]}" >&2
+  elif [ $rc -eq 10 ]; then echo "[panel] ${NAMES[$i]} ($ag) quota low: ${o#*: }" >&2; fi
+done
+
 make_brief() { # $1 = entry name
   local f="$OUT/$1.brief.md"
   if [ -n "$CRITIQUE" ]; then
@@ -110,10 +125,10 @@ PIDS=() CODES=()
 next=0; total=${#NAMES[@]}
 running_count() { local c=0 p; for p in "${PIDS[@]}"; do [ -n "$p" ] && kill -0 "$p" 2>/dev/null && c=$((c+1)); done; echo $c; }
 while [ $next -lt $total ] || [ "$(running_count)" -gt 0 ]; do
-  while [ $next -lt $total ] && [ "$(running_count)" -lt "$MAXPAR" ]; do start_entry $next; next=$((next+1)); done
+  while [ $next -lt $total ] && [ "$(running_count)" -lt "$MAXPAR" ]; do [ -z "${ESKIP[$next]}" ] && start_entry $next; next=$((next+1)); done
   sleep 1
 done
-for i in "${!NAMES[@]}"; do wait "${PIDS[$i]}"; CODES[$i]=$?; done
+for i in "${!NAMES[@]}"; do if [ -n "${ESKIP[$i]}" ]; then CODES[$i]=99; else wait "${PIDS[$i]}"; CODES[$i]=$?; fi; done
 
 # Board
 ok=0; ROWS=""
@@ -124,10 +139,11 @@ for i in "${!NAMES[@]}"; do
   mo=$(printf '%s' "$head" | sed -n 's/.*model=\([^ ]*\).*/\1/p')
   tm=$(printf '%s' "$head" | sed -n 's/.*time=\([0-9]*\)s.*/\1/p')
   wt=$(printf '%s' "$head" | sed -n 's/.*wt=\([^ ]*\).*/\1/p')
-  case $code in 0) st=ok; ok=$((ok+1));; 3) st=no-agent;; 4) st=BLOCKED;; 5) st=QUESTION;; *) st="exit$code";; esac
-  diff=""
+  case $code in 0) st=ok; ok=$((ok+1));; 99) st=QUOTA-SKIP;; 3) st=no-agent;; 4) st=BLOCKED;; 5) st=QUESTION;; *) st="exit$code";; esac
+  diff=""; [ "$code" = 99 ] && diff=${ESKIP[$i]}
   if [ -n "$wt" ] && [ -d "$wt" ]; then diff=$(git -C "$wt" diff --stat HEAD 2>/dev/null | tail -n 1); [ -z "$diff" ] && diff="no tracked changes"; fi
-  chars=$(wc -c < "$OUT/$name.out.md" 2>/dev/null | tr -d ' ')
+  chars=""; [ -f "$OUT/$name.out.md" ] && chars=$(wc -c < "$OUT/$name.out.md" | tr -d ' ')
+  [ "$code" = 99 ] && { ag=${EAGENT[$i]}; mo=${EMODEL[$i]}; }
   ROWS="$ROWS| $name | $ag | $mo | $st | $tm | $chars | $wt | $diff |"$'\n'
 done
 {

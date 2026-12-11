@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-connector router v2.1.0 for macOS / Linux (Windows: use delegate.ps1).
+# agent-connector router v2.2.0 for macOS / Linux (Windows: use delegate.ps1).
 # Usage: delegate.sh [-a auto|agy|codex|opencode] [-P fast|balanced|deep|code|review|claude-agy|free]
 #                    [-m read|write|turbo] [-d DIR] [-M MODEL] [-E low|medium|high|xhigh]
 #                    [-C CONV_ID] [-R] [-W] [-I TASK_SLUG] [-G OPENCODE_AGENT] [-O OUT_FILE] [-L MAX_CHARS] [-T TIMEOUT_SEC]
@@ -64,6 +64,7 @@ CODEX_MODEL=${DELEGATE_CODEX_MODEL:-gpt-6-luna}
 OPENCODE_MODEL=${DELEGATE_OPENCODE_MODEL:-opencode/deepseek-v4.1-flash-free}
 
 QUOTA_RX='quota|rate.?limit|429|resource.?exhausted|usage limit|too many requests|not logged in|unauthorized|login required|credit|at capacity|ECONNRESET|model_not_in_accessible_catalog|IneligibleTierError|overloaded|503|529'
+HARD_QUOTA_RX='quota|usage limit|rate.?limit|\b429\b|resource.?exhausted|too many requests|limit (reached|exceeded)|hit your .{0,20}limit|credits? (exhausted|depleted)'
 BLOCKED_RX='\bauto-denied\b|cannot prompt for (approval|permission)|tool (call|use|execution) (was )?(denied|blocked)|permission denied by (policy|sandbox|mode)|blocked by (sandbox|approval|permission) policy|requires? (user |interactive )?approval to (run|execute|edit|write)'
 
 # Roles (../roles/*.md) and Orca-2 style strategies (../strategies.txt), shared with delegate.ps1
@@ -170,16 +171,34 @@ process.stdout.write(conv+"\n"+out.join(""));})'
 STEP_CONV=""
 STEP_OUT=""
 
-# Quota preflight: skip an agy model whose pool is at 0% (weekly or five-hour). Cached ~2 min. -N disables.
-agy_pool_exhausted() {
-  local model="$1" pool exe cache txt
-  case $model in gemini*) pool="Gemini Models";; claude*|gpt*) pool="Claude and GPT models";; *) return 1;; esac
-  exe=$(find_agy) || return 1
-  cache="${TMPDIR:-/tmp}/agent-connector-agy-usage.txt"
-  if [ -n "$(find "$cache" -mmin -2 2>/dev/null)" ]; then txt=$(cat "$cache")
-  else txt=$("$exe" usage 2>&1); printf '%s' "$txt" > "$cache" 2>/dev/null; fi
-  printf '%s\n' "$txt" | grep "^$pool" | grep -Eq '(Weekly|Five Hour) Limit Remaining[[:space:]]+0%'
+# Quota preflight (agy + codex): scripts/quota.mjs reads live quota (agy usage --json, codex app-server rate limits).
+#   exhausted (< 3% left in any enabled window, or runtime cooldown) -> step skipped; low (< 15%) -> warn and go on;
+#   unknown (no node, no data) -> go on. -N disables. Without node, agy falls back to the rounded text from `agy usage`.
+QUOTA_JS="$(dirname "$0")/quota.mjs"
+HAVE_NODE=0; command -v node >/dev/null 2>&1 && [ -f "$QUOTA_JS" ] && HAVE_NODE=1
+QUOTA_SKIPS=""
+# sets QSTATE (ok|low|exhausted|unknown) and QREASON
+quota_state() {
+  local agent="$1" model="$2" out rc exe pool txt
+  QSTATE=unknown; QREASON=""
+  [ "$agent" = opencode ] && { QSTATE=ok; return 0; }
+  if [ "$HAVE_NODE" = 1 ]; then
+    exe=""; [ "$agent" = agy ] && exe=$(find_agy 2>/dev/null)
+    if [ -n "$exe" ]; then out=$(node "$QUOTA_JS" --check "$agent:$model" --agy "$exe" 2>/dev/null); else out=$(node "$QUOTA_JS" --check "$agent:$model" 2>/dev/null); fi
+    rc=$?
+    case $rc in 0) QSTATE=ok;; 10) QSTATE=low;; 11) QSTATE=exhausted;; *) QSTATE=unknown;; esac
+    QREASON=${out#*: }
+    return 0
+  fi
+  if [ "$agent" = agy ]; then
+    exe=$(find_agy 2>/dev/null) || return 0
+    case $model in gemini*) pool="Gemini Models";; claude*|gpt*) pool="Claude and GPT models";; *) return 0;; esac
+    txt=$("$exe" usage 2>&1)
+    if printf '%s\n' "$txt" | grep "^$pool" | grep -Eq '(Weekly|Five Hour) Limit Remaining[[:space:]]+0%'; then QSTATE=exhausted; QREASON="$pool at 0% (install node for exact numbers)"; fi
+  fi
+  return 0
 }
+quota_cooldown() { [ "$HAVE_NODE" = 1 ] && node "$QUOTA_JS" --mark "$1:$2" >/dev/null 2>&1; return 0; }
 
 run_agy() {
   local m="$1" eff="$2" exe mode err_tmp out_tmp prompt_tmp send_prompt
@@ -305,7 +324,11 @@ fi
 for step in "${PLAN[@]}"; do
   IFS='|' read -r ag sm se <<< "$step"
   [ -z "$sm" ] && case $ag in agy) sm=$AGY_MODEL;; codex) sm=$CODEX_MODEL;; opencode) sm=$OPENCODE_MODEL;; esac
-  if [ "$ag" = agy ] && [ "$NOPREFLIGHT" != 1 ] && agy_pool_exhausted "$sm"; then say "agy ($sm) pool at 0% quota, skipping (use -N to force)"; continue; fi
+  if [ "$ag" != opencode ] && [ "$NOPREFLIGHT" != 1 ]; then
+    quota_state "$ag" "$sm"
+    if [ "$QSTATE" = exhausted ]; then say "$ag ($sm) skipped, quota exhausted: $QREASON (use -N to force)"; QUOTA_SKIPS="$QUOTA_SKIPS | $ag ($sm): $QREASON"; continue; fi
+    [ "$QSTATE" = low ] && say "$ag ($sm) quota low: $QREASON"
+  fi
   say "$ag started (model=$sm mode=$MODE)"
   t0=$(date +%s)
   STEP_OUT="" STEP_CONV=""
@@ -353,7 +376,9 @@ for step in "${PLAN[@]}"; do
   fi
 
   if [ $rc -eq 127 ]; then echo "[$ag] not installed" >&2
-  elif printf '%s' "$STEP_OUT" | grep -Eqi "$QUOTA_RX"; then echo "[$ag] ($sm) quota/auth/network/model problem, trying next" >&2
+  elif printf '%s' "$STEP_OUT" | grep -Eqi "$HARD_QUOTA_RX"; then quota_cooldown "$ag" "$sm"; say "$ag ($sm) hit a quota or rate limit at run time: pool on cooldown, trying next"; QUOTA_SKIPS="$QUOTA_SKIPS | $ag ($sm): runtime quota error"
+  elif printf '%s' "$STEP_OUT" | grep -Eqi "$QUOTA_RX"; then echo "[$ag] ($sm) auth/network/model problem, trying next" >&2
   else echo "[$ag] ($sm) failed (exit $rc): $(printf '%s' "$STEP_OUT" | tail -c 400)" >&2; fi
 done
+[ -n "$QUOTA_SKIPS" ] && echo "[delegate] no helper answered; skipped for quota:${QUOTA_SKIPS}" >&2
 exit 3

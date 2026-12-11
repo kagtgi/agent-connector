@@ -13,10 +13,8 @@ find_agy() {
 }
 
 AGY_EXE=$(find_agy)
-if [ -n "$AGY_EXE" ]; then
-  echo "=== agy quota ==="
-  "$AGY_EXE" usage 2>&1 || echo "(unavailable)"
-fi
+echo "=== quota (agy pools + codex windows) ==="
+bash "$(dirname "$0")/quota.sh" --no-cache 2>&1 || echo "(unavailable)"
 
 if [ "$1" = "--quick" ]; then
   echo "=== binaries ==="

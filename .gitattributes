@@ -4,3 +4,6 @@
 *.svg text eol=lf
 *.png binary
 *.pdf binary
+*.mjs text eol=lf
+*.txt text eol=lf
+VERSION text eol=lf

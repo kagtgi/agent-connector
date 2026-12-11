@@ -1,10 +1,12 @@
-# agent-connector  `v2.1.0`
+# agent-connector  `v2.2.0`
 
 A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS/Linux) that lets Claude hand heavy, parallel, or token-intensive work to other local AI coding CLIs, so you **save 60–80% Claude quota** while **keeping output quality high**: Antigravity `agy` (Gemini 4 Hydrogen / Carbon / Neon + Antigravity's separate Claude pool), OpenAI Codex, and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
 ![architecture](assets/architecture.png)
 
 Claude stays the orchestrator (plan, decide, integrate, verify). Bulk reading, repo mapping, boilerplate, tests, multi-file refactors, and independent cross-model reviews go to the helpers.
+
+**New in v2.2:** precise **quota checks for agy and codex**. `quota.ps1` / `quota.sh` print live numbers (agy pools and windows from `agy usage --json` with raw fractions, codex 5h and weekly windows from `codex app-server`), the router and `panel` check before every step and skip an exhausted pool with the reason and reset time, a real runtime quota error starts a short cooldown, and Claude is told to plan around the numbers. Needs Node.js for exact figures (falls back to agy's rounded text without it).
 
 **New in v2.1:** a parallel **`panel`** for team reasoning (independent proposers from different model families, **blind critique** with anonymised shuffled answers, **race** in one worktree per agent, a status `board.md`), built-in **roles** (proposer, skeptic, methodologist, replicator, librarian, synthesizer, explore, quick) injected into OpenCode inline without touching your config, **agy quota preflight** (skips a pool that is at 0%), Orca-2-style **solution strategies** (`-Strategy`), and a **scientific-research workflow** (evidence ledger, no fabricated references, replication by a different model family).
 
@@ -97,6 +99,19 @@ Worktree helper: `wt.ps1 new|list|diff|remove -Task <slug> -Cli <cli> -Repo <dir
 
 Exit codes: `0` ok, `2` bad args, `3` no agent answered, `4` blocked on a permission, `5` helper asked a question.
 
+## Quota (agy + codex)
+```powershell
+pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/quota.ps1          # table; add -Json, or -Check agy:gemini-4-neon-high (exit 0 ok, 10 low, 11 exhausted, 12 unknown)
+```
+```text
+agy    Gemini Models          weekly  0.16% left [exhausted]   resets 2026-12-13T08:36:54Z (in 2d 4h)
+agy    Gemini Models          5h      100% left  [ok]
+agy    Claude and GPT models  5h      disabled (weekly limit hit)
+codex  plus                   5h      99% left   [ok]
+codex  plus                   weekly  96% left   [ok]
+```
+Exhausted means under 3% left in any enabled window (`DELEGATE_MIN_REMAINING`), low means under 15% (`DELEGATE_LOW_REMAINING`). Results are cached for 2 minutes. No tokens or account ids are read or printed. opencode has no quota API, so it relies on runtime fallback.
+
 ## Panel: team reasoning, race, and research (v2.1)
 ```powershell
 # 1) diverge: three independent proposers from three model families (parallel)
@@ -121,7 +136,7 @@ Long jobs run in the background; Claude tells you in one line what was delegated
 
 ## Platform notes
 - Windows scripts were tested end to end on Windows 11 (all 4 quota pools, UTF-8, `-ConversationId` resume, `-PromptFile`/`-OutFile`, exit 0/3/5 checks, and false-positive guards). The macOS/Linux scripts were syntax-checked (`bash -n`) with Unix `LF` line endings; issues on real macOS/Linux are welcome.
-- v2.1 was tested live on Windows 11 (PowerShell 7 and Git Bash): `panel` diverge, blind critique and race (codex + opencode, worktree per entry, main checkout untouched), inline OpenCode roles, `-Role`/`-Strategy`, and the agy quota preflight (agy skipped while its pool was at 0%). Not exercised live: `agy` inside a panel (its quota was exhausted during testing), and everything on a real macOS/Linux machine. The Claude subagent files (`skeptic`, `methodologist`) were not run in a live session.
+- v2.2 quota checks were tested live on Windows 11 (agy pools exhausted and codex healthy: skip, warn, cooldown, forced thresholds, no-Node fallback, panel skip). v2.1 was tested live on Windows 11 (PowerShell 7 and Git Bash): `panel` diverge, blind critique and race (codex + opencode, worktree per entry, main checkout untouched), inline OpenCode roles, `-Role`/`-Strategy`, and the agy quota preflight (agy skipped while its pool was at 0%). Not exercised live: `agy` inside a panel (its quota was exhausted during testing), and everything on a real macOS/Linux machine. The Claude subagent files (`skeptic`, `methodologist`) were not run in a live session.
 - OpenCode is always run as `opencode run --standalone` (private server). If your OpenCode CLI is V2 and Desktop is V1, avoid bare `opencode serve/models/attach` unless you know it is safe.
 - The old standalone Gemini CLI is rejected by Google. The scripts find the real Antigravity CLI by executable/capability and skip the stale npm `agy.cmd` shim.
 - Diagram source: `assets/src/architecture.py` (needs the paper-visualization skill's `figkit`; the PNG/SVG/PDF are committed).

@@ -16,15 +16,8 @@ if (-not $agyExe) {
   if ($cmd -and $cmd.Source -notmatch '\.cmd$') { $agyExe = $cmd.Source }
 }
 
-if ($agyExe) {
-  Write-Output "=== agy quota ==="
-  $usage = & $agyExe usage 2>&1 | Out-String
-  if ($LASTEXITCODE -eq 0 -and $usage.Trim()) {
-    Write-Output $usage.Trim()
-  } else {
-    Write-Output "(unavailable)"
-  }
-}
+Write-Output "=== quota (agy pools + codex windows) ==="
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'quota.ps1') -NoCache 2>&1 | Write-Output
 
 if ($Quick) {
   Write-Output "=== binaries ==="

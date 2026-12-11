@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.0 - 2026-12-11
+Precise quota checks for agy and codex.
+- **`scripts/quota.mjs`** (+ `quota.ps1` / `quota.sh` wrappers): live quota for both CLIs. agy: `agy usage --json` (raw `remaining_fraction`, because the text output rounds 0.16% left to "0%"; disabled windows ignored; pools mapped by model: Gemini vs Claude/GPT). codex: `account/rateLimits/read` over `codex app-server` (5h and weekly windows, reached flags, credits). No credentials, account ids or credit ids are read into output. `--check agent:model` exits 0 ok / 10 low / 11 exhausted / 12 unknown; `--json`; 2 min cache.
+- **Router preflight now covers codex too** (before: agy only, and from rounded text). exhausted (< 3% in any enabled window) -> step skipped with reason and reset time; low (< 15%) -> warning; unknown -> continue. Thresholds `DELEGATE_MIN_REMAINING` / `DELEGATE_LOW_REMAINING`. When every candidate is skipped, exit 3 prints "skipped for quota: ...".
+- **Runtime cooldown:** a real quota or rate-limit error from a helper (429, usage limit, resource exhausted, limit reached) puts that pool on a 15 min cooldown (`DELEGATE_COOLDOWN_MIN`), so later steps and panel entries skip it at once. Auth, network and overload errors do not.
+- **`panel`:** explicit agy/codex entries are checked before launch and appear as `QUOTA-SKIP` with the reason on the board; `-NoPreflight` / `-N` disables.
+- **`probe`** now prints the shared quota table. **SKILL.md section 3a** tells Claude to run `quota` at session start, tell the user the numbers in one line, plan around exhausted/low pools and never retry with `-NoPreflight` unprompted.
+- Without Node: agy falls back to the rounded text check, codex is "unknown" (runs normally).
+- Tested live: table, checks for each state, forced low/exhausted thresholds, cooldown skip, router (PowerShell and bash) skipping exhausted agy and using codex, exit 3 summary, panel skip, no-Node fallback. Not tested: macOS/Linux machines.
+
 ## 2.1.0 - 2026-12-11
 Team reasoning, scientific research support, better OpenCode orchestration, and Orca-style racing.
 - **`panel.ps1` / `panel.sh`:** run role-based helpers in parallel (cap 5, default 3) and get a run directory with `board.md` (agent, model, status, time, worktree, diff stat) and per-entry outputs. Modes: *diverge* (independent proposers), *blind critique* (answers anonymised and shuffled, `anon-map.json` kept for the orchestrator only), *race* (same task, one git worktree per entry, diff stats on the board, you merge the winner), *merge* (synthesizer). A guard warns when the main checkout changed during isolated runs.

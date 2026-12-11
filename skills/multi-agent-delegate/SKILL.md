@@ -3,7 +3,7 @@ name: multi-agent-delegate
 description: Delegate heavy, token-intensive, or parallel subtasks to local AI CLIs (Antigravity `agy` with Gemini 4 Hydrogen/Carbon/Neon + Antigravity Claude pool, OpenAI `codex`, `opencode`) to minimize Claude Code quota usage while maximizing output quality on Windows and macOS/Linux. Use proactively for bulk file reading/repo mapping, log/doc analysis, boilerplate/test generation, isolated multi-file refactors, independent cross-model code review, parallel subtasks, or whenever the user mentions antigravity, agy, gemini, hydrogen, carbon, neon, codex, opencode, quota, or "dùng agent phụ / tiết kiệm quota". v2 adds unified orchestration: category routing across paid/free pools, one-worktree-per-writer isolation (Orca-style), Claude subagents (scout haiku / builder sonnet / critic sonnet / skeptic / methodologist), and OpenCode sub-agents; trigger also on worktree, parallel agents, orchestrate, subagent, haiku, sonnet, omo, orca. v2.1 adds a parallel `panel` (team reasoning: independent proposers, blind critique, race in worktrees, board), built-in roles (proposer, skeptic, methodologist, replicator, librarian, synthesizer, explore, quick) injected into OpenCode without touching its config, agy quota preflight, and a scientific-research workflow; trigger also on research, hypothesis, literature, experiment design, statistics review, replicate, panel, debate, red-team, second opinion, consensus, pre-mortem.
 ---
 
-# Multi-Agent Delegate v2.1.0 (Unified Orchestration + Team Reasoning)
+# Multi-Agent Delegate v2.2.0 (Orchestration + Team Reasoning + Quota Guard)
 
 ## 0. Unified workspace in 7 lines
 - **Orchestrator = this Claude Code session**: plans, splits, verifies, integrates. Helpers never spawn helpers.
@@ -32,7 +32,7 @@ Key options (PowerShell / bash):
 - `-Isolate <slug>`: (write/turbo only) create worktree `agent/<cli>/<slug>` via `wt.ps1` and run ANY agent inside it; header adds `wt=<path>`. Preferred over the codex-only `-Worktree`. Bash: `-I <slug>` and `-G <agent>`. Manage worktrees with `scripts/wt.ps1 new|list|diff|remove` (bash: `wt.sh new|list|diff|remove <task> <cli> <repo>`).
 - `-OcAgent <name>` (bash `-G`): with `-Agent opencode`, run a named OpenCode agent. Built-in roles (`roles/*.md`: explore, quick, proposer, skeptic, methodologist, replicator, librarian, synthesizer) are injected inline via `OPENCODE_CONFIG_CONTENT`, so no config edit is needed; read mode gets edit-deny. Any other name must exist in the user's opencode config.
 - `-Role <name>` (bash `-r`): prepend a built-in role prompt for ANY agent (agy/codex/opencode). `-Strategy <name>` (bash `-s`): Orca-2 style solution strategy from `strategies.txt` (`direct | stepwise | recall-reason | recall | extract | critique`); pick one per task instead of defaulting to long reasoning.
-- `-NoPreflight` (bash `-N`): agy steps are skipped automatically when `agy usage` shows that model's pool at 0% (Gemini pool vs Claude/GPT pool, cached 2 min); use this flag to force a try.
+- `-NoPreflight` (bash `-N`): the router checks **live quota for agy and codex before every step** (section 3a) and skips an exhausted pool; use this flag to force a try. Also on `panel`.
 - `-Worktree` / `-W`: legacy codex-only worktree flag (untested; use `-Isolate`).
 - `-PromptFile` / `-f <path>`: read long brief (>10k chars) from file (avoids quoting/length limits).
 - `-OutFile` / `-O <path>`: write full output to file, return only 1.5k preview + path (saves Claude input tokens). Auto-spills to temp file above `-MaxChars` (`16000` default; `0` disables).
@@ -44,7 +44,7 @@ Output header & exit codes:
 - `4` `BLOCKED` on permission: **do not escalate yourself** — ask the user first.
 - `5` Helper asked a `QUESTION` (`<<<QUESTION>>>...<<<END>>>`): answer or ask user, rerun with `-Answers`.
 
-Run `probe` once per session (or on failures) to check live availability and `agy usage` quota pools.
+Run `quota` (cheap, no LLM call) at session start; run `probe` to also confirm each helper really answers.
 
 ## 2. Routing Matrix (4 Separate Quota Pools = 0 Claude Code Quota)
 | Profile | Primary -> Fallback Chain | Best For |
@@ -66,6 +66,14 @@ Check account models anytime with `agy models`, `agy usage`, `opencode models`. 
 3. **Cap helper verbosity**: `protocol.txt` already enforces concise, `path:line`-cited output. Still specify a target length (e.g., `<= 25 lines`) and use `-OutFile` for large reports/audits so Claude never ingests raw walls of text.
 4. **Reuse sessions on follow-ups**: Pass `-ConversationId <conv>` with ONLY the delta (failing test + error line, or review comment) instead of resending full context.
 5. **Verify smartly**: Inspect `git diff --stat` + targeted diff hunks + test output rather than re-reading whole files the helper edited.
+
+## 3a. Quota check (agy + codex) - do this, do not guess
+Live numbers come from `scripts/quota.mjs` (needs Node; wrappers `quota.ps1` / `quota.sh`). agy: `agy usage --json` (raw fractions; the "0%" in its text output is rounded, 0.16% left is still reported). codex: the same rate-limit data `/status` shows, read through `codex app-server` (no tokens are read or printed). opencode has no quota API; runtime errors still trigger fallback.
+- **When to run it:** once at the start of any delegation or panel session, again before a large fan-out, and whenever a helper fails. `pwsh -File .../scripts/quota.ps1` (bash: `quota.sh`). Tell the user the state in one line (e.g. "agy Gemini 0.2% weekly, resets 12-13; codex 96% weekly") and **plan around it**: exhausted pool -> do not route there; low -> small, high-value jobs only; mention the reset time if it unblocks a better plan.
+- **Automatic:** every router step and every explicit panel entry runs `quota.mjs --check <agent>:<model>` first. `exhausted` (< 3% left in any enabled window, or a runtime cooldown) -> step skipped with the reason and reset time, fallback continues; `low` (< 15%) -> warning, run continues; `unknown` (no Node, no data) -> run continues. Thresholds: `DELEGATE_MIN_REMAINING`, `DELEGATE_LOW_REMAINING` (percent). Results are cached 2 minutes.
+- **Runtime errors count too:** a real quota/rate-limit error from a helper (429, usage limit, resource exhausted, limit reached) puts that pool on a 15 min cooldown (`DELEGATE_COOLDOWN_MIN`) so later calls skip it at once. Auth, network and overload errors do not start a cooldown.
+- **Exit 3 with "skipped for quota: ..."** means every candidate was out of quota: do the work yourself or tell the user which pool resets when. Never retry with `-NoPreflight` unless the user asks.
+- agy window rules: a model is judged by its own pool (Gemini models vs Claude/GPT models); the 5h window is "disabled" while the weekly limit is hit and is ignored. codex: both the 5h and weekly windows must have headroom; `DELEGATE_ALLOW_CREDITS=1` lets a call proceed on credits (off by default, credits cost money).
 
 ## 4. High-Quality Brief Template (1-Shot Accuracy)
 Helpers cannot see this chat. Every prompt must be self-contained:

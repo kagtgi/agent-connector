@@ -66,6 +66,8 @@ $CodexModel    = if ($env:DELEGATE_CODEX_MODEL)    { $env:DELEGATE_CODEX_MODEL }
 $OpenCodeModel = if ($env:DELEGATE_OPENCODE_MODEL) { $env:DELEGATE_OPENCODE_MODEL } else { 'opencode/deepseek-v4.1-flash-free' }
 
 $quotaRx = '(?i)quota|rate.?limit|429|resource.?exhausted|usage limit|too many requests|not logged in|unauthorized|login required|credit|at capacity|ECONNRESET|model_not_in_accessible_catalog|IneligibleTierError|overloaded|503|529'
+# Strict subset: real quota or rate-limit signals (not auth, network, overload). These start a short cooldown for that pool.
+$hardQuotaRx = '(?i)quota|usage limit|rate.?limit|\b429\b|resource.?exhausted|too many requests|limit (reached|exceeded)|hit your .{0,20}limit|credits? (exhausted|depleted)'
 $blockedRx = '(?i)\bauto-denied\b|cannot prompt for (?:approval|permission)|tool (?:call|use|execution) (?:was )?(?:denied|blocked)|permission denied by (?:policy|sandbox|mode)|blocked by (?:sandbox|approval|permission) policy|requires? (?:user |interactive )?approval to (?:run|execute|edit|write)'
 
 $SkillRoot = Split-Path -Parent $PSScriptRoot
@@ -125,21 +127,30 @@ function Find-Agy {
 
 $AgyExe = Find-Agy
 
-# Quota preflight: skip an agy model whose pool is at 0% (weekly or five-hour). Cached 120 s. -NoPreflight disables.
-function Test-AgyPoolExhausted([string]$model) {
-  if (-not $AgyExe) { return $false }
-  $pool = if ($model -match '^gemini') { 'Gemini Models' } elseif ($model -match '^(claude|gpt)') { 'Claude and GPT models' } else { return $false }
-  $cache = Join-Path ([IO.Path]::GetTempPath()) 'agent-connector-agy-usage.txt'
-  $txt = ''
-  if ((Test-Path -LiteralPath $cache) -and ((Get-Date) - (Get-Item -LiteralPath $cache).LastWriteTime).TotalSeconds -lt 120) {
-    $txt = Get-Content -LiteralPath $cache -Raw
-  } else {
-    try { $txt = (& $AgyExe usage 2>&1 | Out-String); [IO.File]::WriteAllText($cache, $txt) } catch { return $false }
+# Quota preflight (agy + codex): scripts/quota.mjs reads live quota (agy usage --json, codex app-server rate limits).
+#   exhausted (< 3% left in any enabled window, or runtime cooldown) -> step skipped; low (< 15%) -> warn and go on;
+#   unknown (no node, no data) -> go on. -NoPreflight disables. Without node, agy falls back to the rounded text from `agy usage`.
+$QuotaJs = Join-Path $PSScriptRoot 'quota.mjs'
+$HaveNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+$script:QuotaSkips = @()
+function Get-QuotaState([string]$agent, [string]$model) {
+  if ($agent -eq 'opencode') { return @{ State = 'ok'; Reason = '' } }
+  if ($HaveNode -and (Test-Path -LiteralPath $QuotaJs)) {
+    $qa = @($QuotaJs, '--check', "${agent}:$model")
+    if ($AgyExe) { $qa += @('--agy', $AgyExe) }
+    $out = (& node @qa 2>$null | Out-String).Trim()
+    $st = switch ($LASTEXITCODE) { 0 { 'ok' } 10 { 'low' } 11 { 'exhausted' } default { 'unknown' } }
+    return @{ State = $st; Reason = ($out -replace '^[a-z]+:\s*', '') }
   }
-  foreach ($ln in ($txt -split "`r?`n")) {
-    if ($ln -like "$pool*" -and $ln -match '(Weekly|Five Hour) Limit Remaining\s+0%') { return $true }
+  if ($agent -eq 'agy' -and $AgyExe -and $model -match '^(gemini|claude|gpt)') {
+    $pool = if ($model -match '^gemini') { 'Gemini Models' } else { 'Claude and GPT models' }
+    try { $txt = (& $AgyExe usage 2>&1 | Out-String) } catch { return @{ State = 'unknown'; Reason = '' } }
+    foreach ($ln in ($txt -split "`r?`n")) { if ($ln -like "$pool*" -and $ln -match '(Weekly|Five Hour) Limit Remaining\s+0%') { return @{ State = 'exhausted'; Reason = "$pool at 0% (install node for exact numbers)" } } }
   }
-  return $false
+  return @{ State = 'unknown'; Reason = '' }
+}
+function Set-QuotaCooldown([string]$agent, [string]$model) {
+  if ($HaveNode -and (Test-Path -LiteralPath $QuotaJs)) { & node $QuotaJs --mark "${agent}:$model" 2>$null | Out-Null }
 }
 
 function Invoke-Agy([string]$targetModel, [string]$targetEffort) {
@@ -335,7 +346,11 @@ foreach ($step in $plan) {
   }
   if ($ag -eq 'agy' -and -not $AgyExe) { [Console]::Error.WriteLine('[agy] not installed'); continue }
   if ($ag -ne 'agy' -and -not (Get-Command $ag -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine("[$ag] not installed"); continue }
-  if ($ag -eq 'agy' -and -not $NoPreflight -and (Test-AgyPoolExhausted $sm)) { Say "agy ($sm) pool at 0% quota, skipping (use -NoPreflight to force)"; continue }
+  if ($ag -ne 'opencode' -and -not $NoPreflight) {
+    $q = Get-QuotaState $ag $sm
+    if ($q.State -eq 'exhausted') { Say "$ag ($sm) skipped, quota exhausted: $($q.Reason) (use -NoPreflight to force)"; $script:QuotaSkips += "$ag ($sm): $($q.Reason)"; continue }
+    if ($q.State -eq 'low') { Say "$ag ($sm) quota low: $($q.Reason)" }
+  }
 
   Say "$ag started (model=$sm mode=$Mode)"
   $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -396,7 +411,9 @@ foreach ($step in $plan) {
   }
 
   $tail = $r.Out.Substring([Math]::Max(0, $r.Out.Length - 400))
-  if ($r.Out -match $quotaRx) { [Console]::Error.WriteLine("[$ag] ($sm) quota/auth/network/model problem, trying next") }
+  if ($r.Out -match $hardQuotaRx) { Set-QuotaCooldown $ag $sm; Say "$ag ($sm) hit a quota or rate limit at run time: pool on cooldown, trying next"; $script:QuotaSkips += "$ag ($sm): runtime quota error" }
+  elseif ($r.Out -match $quotaRx) { [Console]::Error.WriteLine("[$ag] ($sm) auth/network/model problem, trying next") }
   else { [Console]::Error.WriteLine("[$ag] ($sm) failed (exit $($r.Code)): $tail") }
 }
+if ($script:QuotaSkips.Count -gt 0) { [Console]::Error.WriteLine("[delegate] no helper answered; skipped for quota: " + ($script:QuotaSkips -join " | ")) }
 exit 3

@@ -18,7 +18,8 @@ param(
   [string]$Strategy = '',
   [string]$Out = '',
   [int]$MaxParallel = 3,
-  [int]$Timeout = 600
+  [int]$Timeout = 600,
+  [switch]$NoPreflight
 )
 $ErrorActionPreference = 'Continue'
 $delegate = Join-Path $PSScriptRoot 'delegate.ps1'
@@ -75,9 +76,23 @@ foreach ($spec in ($Roles -split ',' | ForEach-Object { $_.Trim() } | Where-Obje
   if ($agent -notin 'auto','agy','codex','opencode') { [Console]::Error.WriteLine("[panel] bad agent '$agent'"); exit 2 }
   $seen[$role] = 1 + [int]$seen[$role]
   $name = if ($seen[$role] -gt 1) { "$role-$($seen[$role])" } else { $role }
-  $entries += [pscustomobject]@{ Name = $name; Role = $role; Agent = $agent; Model = $model; Proc = $null; Start = $null; Wt = '' }
+  $entries += [pscustomobject]@{ Name = $name; Role = $role; Agent = $agent; Model = $model; Proc = $null; Start = $null; Wt = ''; Skip = '' }
 }
 if ($entries.Count -eq 0) { [Console]::Error.WriteLine('[panel] no entries'); exit 2 }
+
+# ---- quota preflight for entries that name agy or codex explicitly (auto entries are checked by the router) ----
+$qjs = Join-Path $PSScriptRoot 'quota.mjs'
+if ((Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $qjs) -and -not $NoPreflight) {
+  foreach ($e in $entries) {
+    if ($e.Agent -notin 'agy','codex') { continue }
+    $qm = $e.Model
+    if (-not $qm) { $qm = if ($e.Agent -eq 'agy') { if ($env:DELEGATE_AGY_MODEL) { $env:DELEGATE_AGY_MODEL } else { 'gemini-4-hydrogen-high' } } else { if ($env:DELEGATE_CODEX_MODEL) { $env:DELEGATE_CODEX_MODEL } else { 'gpt-6-luna' } } }
+    $o = (& node $qjs --check "$($e.Agent):$qm" 2>$null | Out-String).Trim()
+    $code = $LASTEXITCODE
+    if ($code -eq 11) { $e.Skip = ($o -replace '^[a-z]+:\s*', ''); [Console]::Error.WriteLine("[panel] $($e.Name) ($($e.Agent)) skipped, quota exhausted: $($e.Skip)") }
+    elseif ($code -eq 10) { [Console]::Error.WriteLine("[panel] $($e.Name) ($($e.Agent)) quota low: $($o -replace '^[a-z]+:\s*', '')") }
+  }
+}
 
 function New-Brief($e) {
   $b = New-Object System.Text.StringBuilder
@@ -115,7 +130,7 @@ if ($guard) { $preStatus = (& git -C $Dir status --porcelain 2>$null | Out-Strin
 
 # ---- run with a concurrency cap ----
 $pending = New-Object System.Collections.Queue
-$entries | ForEach-Object { $pending.Enqueue($_) }
+$entries | Where-Object { -not $_.Skip } | ForEach-Object { $pending.Enqueue($_) }
 $running = @()
 while ($pending.Count -gt 0 -or $running.Count -gt 0) {
   $running = @($running | Where-Object { -not $_.Proc.HasExited })
@@ -126,6 +141,7 @@ while ($pending.Count -gt 0 -or $running.Count -gt 0) {
 # ---- board ----
 $rows = @(); $ok = 0
 foreach ($e in $entries) {
+  if ($e.Skip) { $rows += "| $($e.Name) | $($e.Agent) | $($e.Model) | QUOTA-SKIP | | | | $($e.Skip) |"; continue }
   $e.Proc.WaitForExit()
   $code = $e.Proc.ExitCode
   $log = Join-Path $Out "$($e.Name).log"
