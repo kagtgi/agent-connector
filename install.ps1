@@ -1,4 +1,4 @@
-# Installs the skill and the 3 Claude subagents (Windows, PowerShell 7).
+# Installs the skill and the Claude subagents (Windows, PowerShell 7).
 $dst = Join-Path $env:USERPROFILE '.claude\skills'
 New-Item -ItemType Directory -Force $dst | Out-Null
 Copy-Item -Recurse -Force (Join-Path $PSScriptRoot 'skills\multi-agent-delegate') $dst

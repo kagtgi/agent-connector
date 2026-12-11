@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs the skill and the 3 Claude subagents (macOS / Linux).
+# Installs the skill and the Claude subagents (macOS / Linux).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$HOME/.claude/skills" "$HOME/.claude/agents"

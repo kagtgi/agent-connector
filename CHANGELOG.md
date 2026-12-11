@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0 - 2026-12-11
+Team reasoning, scientific research support, better OpenCode orchestration, and Orca-style racing.
+- **`panel.ps1` / `panel.sh`:** run role-based helpers in parallel (cap 5, default 3) and get a run directory with `board.md` (agent, model, status, time, worktree, diff stat) and per-entry outputs. Modes: *diverge* (independent proposers), *blind critique* (answers anonymised and shuffled, `anon-map.json` kept for the orchestrator only), *race* (same task, one git worktree per entry, diff stats on the board, you merge the winner), *merge* (synthesizer). A guard warns when the main checkout changed during isolated runs.
+- **Roles** in `roles/*.md`: explore, quick, proposer, skeptic, methodologist, replicator, librarian, synthesizer. `-Role` / `-r` prepends one for any agent; `-OcAgent` / `-G` injects it into OpenCode inline through `OPENCODE_CONFIG_CONTENT` (edit-deny and a git-read-only bash allowlist in read mode), so the user's `opencode.jsonc` is never touched.
+- **Strategies** (`strategies.txt`, `-Strategy` / `-s`): Orca-2-style per-task solution strategy (direct, stepwise, recall-reason, recall, extract, critique). Blind critique is the prompt-erasing analogue.
+- **agy quota preflight:** `agy usage` is parsed (cached 2 min); an agy step whose pool (Gemini vs Claude/GPT) is at 0% is skipped instead of wasting a call. `-NoPreflight` / `-N` forces it.
+- **Isolation fix (Windows/Git Bash):** Git Bash exports `PWD`; opencode (Bun) preferred it over the real cwd, so an isolated worktree run silently edited the caller's checkout. The routers now drop `PWD`/`OLDPWD`; verified main stays clean.
+- **`delegate.sh`:** reaches parity with `delegate.ps1` for roles, strategies, preflight and inline OpenCode agents; JSON parsing now falls back to `node` when `python3` is missing or is the Windows Store stub.
+- **Docs:** `references/team-reasoning.md`, `references/research.md` (evidence ledger, no fabricated citations, replication by a different model family, uses `paper-lookup`, `literature-review`, `statistical-analysis`), `references/opencode-orchestration.md`. New Claude subagents `skeptic` and `methodologist`.
+- Tested live: panel diverge/critique/race on Windows (PowerShell and Git Bash) with codex and opencode, preflight skip, inline roles, isolation with opencode. Not tested: agy inside a panel (pool at 0% during testing), real macOS/Linux.
+
+
 ## 2.0.0 - 2026-12-10
 Unified orchestration: category routing across paid and free pools, one git worktree per writer, Claude subagents, and OpenCode agents.
 - **Worktree isolation (Orca-style):** `scripts/wt.ps1` / `wt.sh` (`new | list | diff | remove`) give each writer its own worktree (`agent/<cli>/<task>`, path `<repo>.wt/<cli>-<task>`). New `-Isolate <slug>` (`-I` in bash) runs ANY agent inside such a worktree and adds `wt=<path>` to the response header. Replaces the codex-only `-Worktree` flag (kept for compatibility).

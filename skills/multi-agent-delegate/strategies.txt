@@ -1,0 +1,6 @@
+direct|Answer directly and briefly; no reasoning trace. Use only for simple lookups where you are confident.
+stepwise|Think step by step: decompose, solve each part, then state the final answer. Show only the steps that matter.
+recall-reason|First recall the relevant facts/definitions you rely on, then reason from them, then answer. Mark each recalled fact as certain or unsure.
+recall|Recall the relevant facts, then generate the answer from them without long reasoning. Mark unsure facts.
+extract|First extract the exact relevant spans/numbers from the given material (quote them with locations), then generate the answer only from those extracts.
+critique|First write your best answer, then attack it as a skeptic (what would make it wrong), then output the corrected final answer.

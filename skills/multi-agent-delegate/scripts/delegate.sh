@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# agent-connector router v2.0.0 for macOS / Linux (Windows: use delegate.ps1).
+# agent-connector router v2.1.0 for macOS / Linux (Windows: use delegate.ps1).
 # Usage: delegate.sh [-a auto|agy|codex|opencode] [-P fast|balanced|deep|code|review|claude-agy|free]
 #                    [-m read|write|turbo] [-d DIR] [-M MODEL] [-E low|medium|high|xhigh]
 #                    [-C CONV_ID] [-R] [-W] [-I TASK_SLUG] [-G OPENCODE_AGENT] [-O OUT_FILE] [-L MAX_CHARS] [-T TIMEOUT_SEC]
-#                    [-f PROMPT_FILE] [-A ANSWERS] [-S] [-X] -p "PROMPT"
+#                    [-f PROMPT_FILE] [-A ANSWERS] [-r ROLE] [-s STRATEGY] [-N no-preflight] [-S] [-X] -p "PROMPT"
 # Exit: 0 ok | 2 bad args | 3 no agent answered | 4 permission blocked | 5 helper asked a QUESTION
 set +u  # macOS bash 3.2: empty arrays break under set -u
 
@@ -11,7 +11,8 @@ AGENT=auto PROFILE="" MODE=read DIR=$PWD MODEL="" EFFORT="" SKIP=0 PROMPT="" PRO
 ANSWERS="" RESUME=0 CONV_ID="" WORKTREE=0 OUT_FILE="" MAX_CHARS=16000 TIMEOUT=600 RAW=0
 ISOLATE="" OCAGENT="" ISODIR=""
 
-while getopts "a:P:m:d:M:E:p:f:A:C:O:L:T:I:G:SRWX" o; do
+ROLE="" STRATEGY="" NOPREFLIGHT=0
+while getopts "a:P:m:d:M:E:p:f:A:C:O:L:T:I:G:r:s:SRWXN" o; do
   case $o in
     a) AGENT=$OPTARG;;
     P) PROFILE=$OPTARG;;
@@ -32,6 +33,9 @@ while getopts "a:P:m:d:M:E:p:f:A:C:O:L:T:I:G:SRWX" o; do
     I) ISOLATE=$OPTARG;;
     G) OCAGENT=$OPTARG;;
     X) RAW=1;;
+    r) ROLE=$OPTARG;;
+    s) STRATEGY=$OPTARG;;
+    N) NOPREFLIGHT=1;;
     *) exit 2;;
   esac
 done
@@ -62,6 +66,25 @@ OPENCODE_MODEL=${DELEGATE_OPENCODE_MODEL:-opencode/deepseek-v4.1-flash-free}
 QUOTA_RX='quota|rate.?limit|429|resource.?exhausted|usage limit|too many requests|not logged in|unauthorized|login required|credit|at capacity|ECONNRESET|model_not_in_accessible_catalog|IneligibleTierError|overloaded|503|529'
 BLOCKED_RX='\bauto-denied\b|cannot prompt for (approval|permission)|tool (call|use|execution) (was )?(denied|blocked)|permission denied by (policy|sandbox|mode)|blocked by (sandbox|approval|permission) policy|requires? (user |interactive )?approval to (run|execute|edit|write)'
 
+# Roles (../roles/*.md) and Orca-2 style strategies (../strategies.txt), shared with delegate.ps1
+SKILL_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+role_field() { # role_field NAME description|body
+  local f="$SKILL_ROOT/roles/$1.md"; [ -f "$f" ] || return 1
+  if [ "$2" = description ]; then awk '/^---[[:space:]]*$/{n++; next} n==1 && /^description:/{sub(/^description:[[:space:]]*/,""); print; exit}' "$f"
+  else awk '/^---[[:space:]]*$/{n++; next} n>=2{print}' "$f"; fi
+}
+json_str() { printf '%s' "$1" | awk 'BEGIN{ORS=""} {gsub(/\\/,"\\\\"); gsub(/"/,"\\\""); gsub(/\t/,"\\t"); gsub(/\r/,""); if (NR>1) printf "\\n"; printf "%s",$0}'; }
+if [ -n "$STRATEGY" ]; then
+  sline=$(grep -m1 "^$STRATEGY|" "$SKILL_ROOT/strategies.txt") || { echo "[delegate] unknown -s strategy '$STRATEGY'" >&2; exit 2; }
+  PROMPT="STRATEGY ($STRATEGY): ${sline#*|}"$'\n\n'"$PROMPT"
+fi
+if [ -n "$ROLE" ]; then
+  rbody=$(role_field "$ROLE" body) || { echo "[delegate] unknown -r role '$ROLE'" >&2; exit 2; }
+  PROMPT="$rbody"$'\n\n[task]\n'"$PROMPT"
+fi
+# Git Bash on Windows may leave PWD pointing at the caller's dir; Bun/Node CLIs prefer it over the real cwd.
+unset OLDPWD
+
 if [ "$RAW" = 1 ]; then
   FULL_PROMPT="$PROMPT"
 else
@@ -81,8 +104,11 @@ find_agy() {
   return 1
 }
 
+# python3 may be a Microsoft Store stub on Windows (command -v succeeds, running fails): really run it.
+have_py() { command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; }
+
 parse_agy_json() {
-  if command -v python3 >/dev/null 2>&1; then
+  if have_py; then
     python3 -c '
 import json, sys
 try:
@@ -92,13 +118,16 @@ try:
 except Exception:
     sys.exit(1)
 '
+  elif command -v node >/dev/null 2>&1; then
+    node -e '
+let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const d=JSON.parse(s);process.stdout.write((d.conversation_id||"")+"\n"+(d.response||""));}catch(e){process.exit(1)}})'
   else
     return 1
   fi
 }
 
 parse_opencode_json() {
-  if command -v python3 >/dev/null 2>&1; then
+  if have_py; then
     python3 -c '
 import json, sys
 conv = ""
@@ -124,6 +153,15 @@ if errs:
 print(conv)
 print("".join(chunks), end="")
 '
+  elif command -v node >/dev/null 2>&1; then
+    node -e '
+let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let conv="",out=[],errs=[];
+for(const l of s.split(/\r?\n/)){const t=l.trim();if(!t.startsWith("{"))continue;let ev;try{ev=JSON.parse(t)}catch(e){continue}
+if(!conv&&ev.sessionID)conv=String(ev.sessionID);
+if(ev.type==="text"&&ev.part&&ev.part.text!=null)out.push(String(ev.part.text));
+else if(ev.type==="error")errs.push(JSON.stringify(ev));}
+if(errs.length){console.error(errs.join("\n"));process.exit(2)}
+process.stdout.write(conv+"\n"+out.join(""));})'
   else
     return 1
   fi
@@ -131,6 +169,17 @@ print("".join(chunks), end="")
 
 STEP_CONV=""
 STEP_OUT=""
+
+# Quota preflight: skip an agy model whose pool is at 0% (weekly or five-hour). Cached ~2 min. -N disables.
+agy_pool_exhausted() {
+  local model="$1" pool exe cache txt
+  case $model in gemini*) pool="Gemini Models";; claude*|gpt*) pool="Claude and GPT models";; *) return 1;; esac
+  exe=$(find_agy) || return 1
+  cache="${TMPDIR:-/tmp}/agent-connector-agy-usage.txt"
+  if [ -n "$(find "$cache" -mmin -2 2>/dev/null)" ]; then txt=$(cat "$cache")
+  else txt=$("$exe" usage 2>&1); printf '%s' "$txt" > "$cache" 2>/dev/null; fi
+  printf '%s\n' "$txt" | grep "^$pool" | grep -Eq '(Weekly|Five Hour) Limit Remaining[[:space:]]+0%'
+}
 
 run_agy() {
   local m="$1" eff="$2" exe mode err_tmp out_tmp prompt_tmp send_prompt
@@ -199,6 +248,14 @@ run_opencode() {
   if [ -n "$CONV_ID" ]; then args+=(--session "$CONV_ID")
   elif [ "$RESUME" = 1 ]; then args+=(--continue); fi
 
+  # Built-in roles are injected inline (OPENCODE_CONFIG_CONTENT) so the user's opencode config is never touched.
+  local rdesc rbody2 perm
+  if [ -n "$OCAGENT" ] && rdesc=$(role_field "$OCAGENT" description) && rbody2=$(role_field "$OCAGENT" body); then
+    perm=""
+    [ "$MODE" = read ] && perm=',"permission":{"edit":"deny","bash":{"*":"deny","git status*":"allow","git diff*":"allow","git log*":"allow","git show*":"allow"}}'
+    export OPENCODE_CONFIG_CONTENT="{\"agent\":{\"$OCAGENT\":{\"description\":\"$(json_str "$rdesc")\",\"mode\":\"subagent\",\"model\":\"$m\",\"prompt\":\"$(json_str "$rbody2")\"$perm}}}"
+  fi
+
   out_tmp=$(mktemp); err_tmp=$(mktemp)
   ( cd "$DIR" && printf '%s' "$FULL_PROMPT" | opencode "${args[@]}" ) >"$out_tmp" 2>"$err_tmp"
   local rc=$?
@@ -248,6 +305,7 @@ fi
 for step in "${PLAN[@]}"; do
   IFS='|' read -r ag sm se <<< "$step"
   [ -z "$sm" ] && case $ag in agy) sm=$AGY_MODEL;; codex) sm=$CODEX_MODEL;; opencode) sm=$OPENCODE_MODEL;; esac
+  if [ "$ag" = agy ] && [ "$NOPREFLIGHT" != 1 ] && agy_pool_exhausted "$sm"; then say "agy ($sm) pool at 0% quota, skipping (use -N to force)"; continue; fi
   say "$ag started (model=$sm mode=$MODE)"
   t0=$(date +%s)
   STEP_OUT="" STEP_CONV=""

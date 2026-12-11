@@ -17,10 +17,16 @@ param(
   [string]$OutFile = '',
   [int]$MaxChars = 16000,
   [int]$Timeout = 600,
+  [string]$Role = '',
+  [string]$Strategy = '',
+  [switch]$NoPreflight,
   [switch]$Raw
 )
 
 $ErrorActionPreference = 'Continue'
+# Git Bash exports PWD (MSYS path of the caller's cwd). Bun/Node-based CLIs (opencode) prefer $PWD over the real cwd, so an
+# isolated worktree would silently write into the caller's checkout. Drop it so every child uses its true working directory.
+Remove-Item Env:PWD, Env:OLDPWD -ErrorAction SilentlyContinue
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [Console]::InputEncoding  = $utf8NoBom
 [Console]::OutputEncoding = $utf8NoBom
@@ -62,6 +68,30 @@ $OpenCodeModel = if ($env:DELEGATE_OPENCODE_MODEL) { $env:DELEGATE_OPENCODE_MODE
 $quotaRx = '(?i)quota|rate.?limit|429|resource.?exhausted|usage limit|too many requests|not logged in|unauthorized|login required|credit|at capacity|ECONNRESET|model_not_in_accessible_catalog|IneligibleTierError|overloaded|503|529'
 $blockedRx = '(?i)\bauto-denied\b|cannot prompt for (?:approval|permission)|tool (?:call|use|execution) (?:was )?(?:denied|blocked)|permission denied by (?:policy|sandbox|mode)|blocked by (?:sandbox|approval|permission) policy|requires? (?:user |interactive )?approval to (?:run|execute|edit|write)'
 
+$SkillRoot = Split-Path -Parent $PSScriptRoot
+function Get-RoleDef([string]$n) {
+  $f = Join-Path $SkillRoot "roles\$n.md"
+  if (-not (Test-Path -LiteralPath $f)) { return $null }
+  $t = Get-Content -LiteralPath $f -Raw -Encoding utf8
+  $desc = ''; $body = $t
+  if ($t -match '(?s)^---\s*\r?\n(.*?)\r?\n---\s*\r?\n(.*)$') {
+    $body = $Matches[2].Trim()
+    if ($Matches[1] -match '(?m)^description:\s*(.+)$') { $desc = $Matches[1].Trim() }
+  }
+  return @{ Description = $desc; Prompt = $body }
+}
+# -Strategy: Orca-2 style "cautious reasoning": the orchestrator picks the solution strategy per task.
+if ($Strategy) {
+  $sf = Join-Path $SkillRoot 'strategies.txt'
+  $line = Get-Content -LiteralPath $sf -Encoding utf8 | Where-Object { $_ -like "$Strategy|*" } | Select-Object -First 1
+  if (-not $line) { [Console]::Error.WriteLine("[delegate] unknown -Strategy '$Strategy' (see strategies.txt)"); exit 2 }
+  $Prompt = "STRATEGY ($Strategy): " + $line.Substring($Strategy.Length + 1) + "`n`n" + $Prompt
+}
+if ($Role) {
+  $rd = Get-RoleDef $Role
+  if (-not $rd) { [Console]::Error.WriteLine("[delegate] unknown -Role '$Role' (see roles/)"); exit 2 }
+  $Prompt = $rd.Prompt + "`n`n[task]`n" + $Prompt
+}
 $fullPrompt = if ($Raw) { $Prompt } else {
   $proto = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'protocol.txt') -Raw -Encoding utf8
   $proto.TrimEnd() + "`n" + $Prompt
@@ -94,6 +124,23 @@ function Find-Agy {
 }
 
 $AgyExe = Find-Agy
+
+# Quota preflight: skip an agy model whose pool is at 0% (weekly or five-hour). Cached 120 s. -NoPreflight disables.
+function Test-AgyPoolExhausted([string]$model) {
+  if (-not $AgyExe) { return $false }
+  $pool = if ($model -match '^gemini') { 'Gemini Models' } elseif ($model -match '^(claude|gpt)') { 'Claude and GPT models' } else { return $false }
+  $cache = Join-Path ([IO.Path]::GetTempPath()) 'agent-connector-agy-usage.txt'
+  $txt = ''
+  if ((Test-Path -LiteralPath $cache) -and ((Get-Date) - (Get-Item -LiteralPath $cache).LastWriteTime).TotalSeconds -lt 120) {
+    $txt = Get-Content -LiteralPath $cache -Raw
+  } else {
+    try { $txt = (& $AgyExe usage 2>&1 | Out-String); [IO.File]::WriteAllText($cache, $txt) } catch { return $false }
+  }
+  foreach ($ln in ($txt -split "`r?`n")) {
+    if ($ln -like "$pool*" -and $ln -match '(Weekly|Five Hour) Limit Remaining\s+0%') { return $true }
+  }
+  return $false
+}
 
 function Invoke-Agy([string]$targetModel, [string]$targetEffort) {
   $m = if ($targetModel) { $targetModel } else { $AgyModel }
@@ -169,7 +216,18 @@ function Invoke-OpenCode([string]$targetModel, [string]$targetEffort) {
   $m = if ($targetModel) { $targetModel } else { $OpenCodeModel }
   $a = @('run', '--standalone', '--format', 'json', '-m', $m)
   if ($Mode -ne 'read') { $a += '--auto' }
-  if ($OcAgent) { $a += @('--agent', $OcAgent) }
+  if ($OcAgent) {
+    $a += @('--agent', $OcAgent)
+    # Built-in roles are injected inline (OPENCODE_CONFIG_CONTENT) so the user's opencode config is never touched.
+    $rd = Get-RoleDef $OcAgent
+    if ($rd) {
+      $def = @{ description = $rd.Description; mode = 'subagent'; model = $m; prompt = $rd.Prompt }
+      if ($Mode -eq 'read') {
+        $def.permission = @{ edit = 'deny'; bash = @{ '*' = 'deny'; 'git status*' = 'allow'; 'git diff*' = 'allow'; 'git log*' = 'allow'; 'git show*' = 'allow' } }
+      }
+      $env:OPENCODE_CONFIG_CONTENT = (@{ agent = @{ $OcAgent = $def } } | ConvertTo-Json -Depth 8 -Compress)
+    }
+  }
   if ($ConversationId) { $a += @('--session', $ConversationId) }
   elseif ($Resume) { $a += '--continue' }
 
@@ -277,6 +335,7 @@ foreach ($step in $plan) {
   }
   if ($ag -eq 'agy' -and -not $AgyExe) { [Console]::Error.WriteLine('[agy] not installed'); continue }
   if ($ag -ne 'agy' -and -not (Get-Command $ag -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine("[$ag] not installed"); continue }
+  if ($ag -eq 'agy' -and -not $NoPreflight -and (Test-AgyPoolExhausted $sm)) { Say "agy ($sm) pool at 0% quota, skipping (use -NoPreflight to force)"; continue }
 
   Say "$ag started (model=$sm mode=$Mode)"
   $sw = [Diagnostics.Stopwatch]::StartNew()

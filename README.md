@@ -1,10 +1,12 @@
-# agent-connector  `v2.0.0`
+# agent-connector  `v2.1.0`
 
 A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS/Linux) that lets Claude hand heavy, parallel, or token-intensive work to other local AI coding CLIs, so you **save 60–80% Claude quota** while **keeping output quality high**: Antigravity `agy` (Gemini 4 Hydrogen / Carbon / Neon + Antigravity's separate Claude pool), OpenAI Codex, and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
 ![architecture](assets/architecture.png)
 
 Claude stays the orchestrator (plan, decide, integrate, verify). Bulk reading, repo mapping, boilerplate, tests, multi-file refactors, and independent cross-model reviews go to the helpers.
+
+**New in v2.1:** a parallel **`panel`** for team reasoning (independent proposers from different model families, **blind critique** with anonymised shuffled answers, **race** in one worktree per agent, a status `board.md`), built-in **roles** (proposer, skeptic, methodologist, replicator, librarian, synthesizer, explore, quick) injected into OpenCode inline without touching your config, **agy quota preflight** (skips a pool that is at 0%), Orca-2-style **solution strategies** (`-Strategy`), and a **scientific-research workflow** (evidence ledger, no fabricated references, replication by a different model family).
 
 **New in v2:** pick a *category* instead of a model (explore / quick / build / deep / review), run every writer in its **own git worktree**, use bundled **Claude subagents** (`scout` Haiku, `builder` Sonnet, `critic` Sonnet), and add free-pool **OpenCode agents**. Ideas borrowed from [Orca](https://github.com/stablyai/orca) (worktree per agent) and [oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) (category routing, plan -> delegate -> verify).
 
@@ -53,7 +55,7 @@ brew install --cask antigravity-cli       # or: curl -fsSL https://antigravity.g
 git clone https://github.com/kagtgi/agent-connector
 bash agent-connector/install.sh
 ```
-The installers also copy the three subagents (`scout`, `builder`, `critic`) to `~/.claude/agents/` and never overwrite files that already exist there.
+The installers also copy the Claude subagents (`scout`, `builder`, `critic`, `skeptic`, `methodologist`) to `~/.claude/agents/` and never overwrite files that already exist there.
 
 Open a new Claude Code session (desktop or CLI), then check live helper availability and quota pools in parallel:
 ```powershell
@@ -95,6 +97,19 @@ Worktree helper: `wt.ps1 new|list|diff|remove -Task <slug> -Cli <cli> -Repo <dir
 
 Exit codes: `0` ok, `2` bad args, `3` no agent answered, `4` blocked on a permission, `5` helper asked a question.
 
+## Panel: team reasoning, race, and research (v2.1)
+```powershell
+# 1) diverge: three independent proposers from three model families (parallel)
+pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/panel.ps1 -TaskFile task.md -Roles "proposer:agy,proposer:codex,proposer:opencode"
+# 2) blind critique: critics see anonymised, shuffled answers (no authors, no reasoning trace)
+pwsh -File .../panel.ps1 -Critique <rundir printed above> -Roles "skeptic:opencode,methodologist:codex"
+# 3) race: same task, one git worktree per agent, compare the diffs, merge the winner yourself
+pwsh -File .../panel.ps1 -TaskFile task.md -Mode write -Isolate feat -Dir <repo> -Roles "quick:codex,quick:opencode"
+```
+macOS/Linux: `panel.sh -f task.md -r "proposer:agy,proposer:codex"` (same ideas; flags are in the script header). Claude then adjudicates **with evidence** (open the cited file, run the test) and never by counting votes. Writer and reviewer are always different model families. Method: [team-reasoning](skills/multi-agent-delegate/references/team-reasoning.md); research workflow: [research](skills/multi-agent-delegate/references/research.md); OpenCode roles and safety notes: [opencode-orchestration](skills/multi-agent-delegate/references/opencode-orchestration.md).
+
+Borrowed from Orca: fan one prompt to N agents in separate worktrees and compare (race), a status board, line-level follow-up through `-ConversationId`. From Orca-2: choose a solution strategy per task (`-Strategy direct|stepwise|recall-reason|extract|critique`) and verify blind (the critic never sees the author's reasoning).
+
 ## Turbo and approvals
 "Turbo" is an Antigravity app preset; the CLI equivalent is `--mode auto` (it may be unavailable on some accounts, in which case agy warns and uses its default mode). Helpers run headless and cannot ask questions: when one is blocked (exit code 4) Claude shows you what was blocked and asks before escalating. `--dangerously-skip-permissions` / `--dangerously-bypass-approvals-and-sandbox` (`-SkipPermissions` / `-S`) is used only when you explicitly ask. Claude never approves its own permission prompts for you.
 
@@ -106,7 +121,7 @@ Long jobs run in the background; Claude tells you in one line what was delegated
 
 ## Platform notes
 - Windows scripts were tested end to end on Windows 11 (all 4 quota pools, UTF-8, `-ConversationId` resume, `-PromptFile`/`-OutFile`, exit 0/3/5 checks, and false-positive guards). The macOS/Linux scripts were syntax-checked (`bash -n`) with Unix `LF` line endings; issues on real macOS/Linux are welcome.
-- `wt.ps1`, `wt.sh`, and the `-Isolate` path were tested on Windows 11 / Git Bash with throwaway repos. `-OcAgent`, the subagent files, and paid-agent runs inside worktrees were not exercised live for this release.
+- v2.1 was tested live on Windows 11 (PowerShell 7 and Git Bash): `panel` diverge, blind critique and race (codex + opencode, worktree per entry, main checkout untouched), inline OpenCode roles, `-Role`/`-Strategy`, and the agy quota preflight (agy skipped while its pool was at 0%). Not exercised live: `agy` inside a panel (its quota was exhausted during testing), and everything on a real macOS/Linux machine. The Claude subagent files (`skeptic`, `methodologist`) were not run in a live session.
 - OpenCode is always run as `opencode run --standalone` (private server). If your OpenCode CLI is V2 and Desktop is V1, avoid bare `opencode serve/models/attach` unless you know it is safe.
 - The old standalone Gemini CLI is rejected by Google. The scripts find the real Antigravity CLI by executable/capability and skip the stale npm `agy.cmd` shim.
 - Diagram source: `assets/src/architecture.py` (needs the paper-visualization skill's `figkit`; the PNG/SVG/PDF are committed).

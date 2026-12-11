@@ -1,17 +1,18 @@
 ---
 name: multi-agent-delegate
-description: Delegate heavy, token-intensive, or parallel subtasks to local AI CLIs (Antigravity `agy` with Gemini 4 Hydrogen/Carbon/Neon + Antigravity Claude pool, OpenAI `codex`, `opencode`) to minimize Claude Code quota usage while maximizing output quality on Windows and macOS/Linux. Use proactively for bulk file reading/repo mapping, log/doc analysis, boilerplate/test generation, isolated multi-file refactors, independent cross-model code review, parallel subtasks, or whenever the user mentions antigravity, agy, gemini, hydrogen, carbon, neon, codex, opencode, quota, or "dùng agent phụ / tiết kiệm quota". v2 adds unified orchestration: category routing across paid/free pools, one-worktree-per-writer isolation (Orca-style), Claude subagents (scout haiku / builder sonnet / critic sonnet), and OpenCode sub-agents; trigger also on worktree, parallel agents, orchestrate, subagent, haiku, sonnet, omo, orca.
+description: Delegate heavy, token-intensive, or parallel subtasks to local AI CLIs (Antigravity `agy` with Gemini 4 Hydrogen/Carbon/Neon + Antigravity Claude pool, OpenAI `codex`, `opencode`) to minimize Claude Code quota usage while maximizing output quality on Windows and macOS/Linux. Use proactively for bulk file reading/repo mapping, log/doc analysis, boilerplate/test generation, isolated multi-file refactors, independent cross-model code review, parallel subtasks, or whenever the user mentions antigravity, agy, gemini, hydrogen, carbon, neon, codex, opencode, quota, or "dùng agent phụ / tiết kiệm quota". v2 adds unified orchestration: category routing across paid/free pools, one-worktree-per-writer isolation (Orca-style), Claude subagents (scout haiku / builder sonnet / critic sonnet / skeptic / methodologist), and OpenCode sub-agents; trigger also on worktree, parallel agents, orchestrate, subagent, haiku, sonnet, omo, orca. v2.1 adds a parallel `panel` (team reasoning: independent proposers, blind critique, race in worktrees, board), built-in roles (proposer, skeptic, methodologist, replicator, librarian, synthesizer, explore, quick) injected into OpenCode without touching its config, agy quota preflight, and a scientific-research workflow; trigger also on research, hypothesis, literature, experiment design, statistics review, replicate, panel, debate, red-team, second opinion, consensus, pre-mortem.
 ---
 
-# Multi-Agent Delegate v2.0.0 (Unified Orchestration)
+# Multi-Agent Delegate v2.1.0 (Unified Orchestration + Team Reasoning)
 
-## 0. Unified workspace in 6 lines
+## 0. Unified workspace in 7 lines
 - **Orchestrator = this Claude Code session**: plans, splits, verifies, integrates. Helpers never spawn helpers.
 - **Paid pool** (Claude Code + subagents, `codex`, `agy`): architecture, hard reasoning, multi-file code, final review. **Free pool** (`opencode`): explore, bulk reading, drafts, quick fixes.
 - **Pick a category, not a model**: explore / quick / build / code-heavy / deep / review / writing -> see `references/routing.md`.
 - **Readers share the checkout; every writer gets its own git worktree** (`-Isolate <slug>`, `scripts/wt.ps1`, or the `builder` subagent) and owns disjoint paths -> see `references/isolation.md`.
-- **Claude subagents** in `~/.claude/agents/`: `scout` (haiku, read-only), `builder` (sonnet, own worktree), `critic` (sonnet, read-only). Prefer them for small/medium work; use CLI helpers when you need another model family or another quota pool.
+- **Claude subagents** in `~/.claude/agents/`: `scout` (haiku, read-only), `builder` (sonnet, own worktree), `critic`, `skeptic`, `methodologist` (sonnet, read-only). Prefer them for small/medium work; use CLI helpers when you need another model family or another quota pool.
 - **Plan -> delegate -> verify -> integrate -> clean up.** Writer != reviewer family. No auto-merge, no push. OpenCode sub-agent template: `references/opencode-agents.jsonc` (not auto-applied).
+- **Team reasoning & research:** hard or high-stakes questions go through `panel` (section 7); research work follows section 8.
 - **Safety:** If your OpenCode Desktop (V1) and CLI (V2) share data, always go through `delegate` (it uses `opencode run --standalone`, a private server) and avoid bare `opencode serve/models/attach` unless you know it is safe.
 
 Claude Code is the **architect, integrator, and verifier**. Never spend Claude Opus quota reading dozens of files, writing boilerplate/tests, or drafting long analyses when a headless helper CLI can do it faster on separate quota pools.
@@ -29,7 +30,9 @@ Key options (PowerShell / bash):
 - `-Dir` / `-d`: project root; `-Model` / `-M`: override model; `-Effort` / `-E`: `low | medium | high | xhigh`.
 - `-ConversationId` / `-C <id>`: resume a **specific** `agy`/`opencode` session from the header `conv=<id>` (safe for parallel jobs; prefer over `-Resume`/`-R`).
 - `-Isolate <slug>`: (write/turbo only) create worktree `agent/<cli>/<slug>` via `wt.ps1` and run ANY agent inside it; header adds `wt=<path>`. Preferred over the codex-only `-Worktree`. Bash: `-I <slug>` and `-G <agent>`. Manage worktrees with `scripts/wt.ps1 new|list|diff|remove` (bash: `wt.sh new|list|diff|remove <task> <cli> <repo>`).
-- `-OcAgent <name>`: with `-Agent opencode`, run a named OpenCode agent (`--agent`), e.g. `explore`, `quick` once defined in opencode config.
+- `-OcAgent <name>` (bash `-G`): with `-Agent opencode`, run a named OpenCode agent. Built-in roles (`roles/*.md`: explore, quick, proposer, skeptic, methodologist, replicator, librarian, synthesizer) are injected inline via `OPENCODE_CONFIG_CONTENT`, so no config edit is needed; read mode gets edit-deny. Any other name must exist in the user's opencode config.
+- `-Role <name>` (bash `-r`): prepend a built-in role prompt for ANY agent (agy/codex/opencode). `-Strategy <name>` (bash `-s`): Orca-2 style solution strategy from `strategies.txt` (`direct | stepwise | recall-reason | recall | extract | critique`); pick one per task instead of defaulting to long reasoning.
+- `-NoPreflight` (bash `-N`): agy steps are skipped automatically when `agy usage` shows that model's pool at 0% (Gemini pool vs Claude/GPT pool, cached 2 min); use this flag to force a try.
 - `-Worktree` / `-W`: legacy codex-only worktree flag (untested; use `-Isolate`).
 - `-PromptFile` / `-f <path>`: read long brief (>10k chars) from file (avoids quoting/length limits).
 - `-OutFile` / `-O <path>`: write full output to file, return only 1.5k preview + path (saves Claude input tokens). Auto-spills to temp file above `-MaxChars` (`16000` default; `0` disables).
@@ -37,7 +40,7 @@ Key options (PowerShell / bash):
 
 Output header & exit codes:
 - `0` OK: line 1 is `[agent=<name>] model=<m> conv=<id> time=<N>s`, followed by clean response (stderr separated).
-- `3` No helper available: do the task directly and note which helpers failed.
+- `0` header also carries `wt=<path>` when isolated. `3` No helper available: do the task directly and note which helpers failed.
 - `4` `BLOCKED` on permission: **do not escalate yourself** — ask the user first.
 - `5` Helper asked a `QUESTION` (`<<<QUESTION>>>...<<<END>>>`): answer or ask user, rerun with `-Answers`.
 
@@ -92,3 +95,22 @@ For briefs >10k chars, write to a temp file and pass `-PromptFile`. Never includ
   - Ambiguous, risky, or product/naming/destructive choice: call `AskUserQuestion` using the helper's `Q`, `OPTIONS` (max 4), and `WHY`; rerun with user's choice. Max 3 question rounds per subtask.
 - **Background & Progress**: For calls >5s, use `run_in_background` (do not poll). Print one concise line on dispatch (`[delegate] <profile/agent> (<mode>): <subtask>`) and one line on completion (agent/model, duration, fallback/outcome). Summarize — never dump raw logs.
 - **Loop Guards**: Max 6 rounds/subtask, ~12 helper calls/request. Each round must add new info (answer, test failure, review finding). Stop and take over (or ask user) if stuck 2 rounds or before any destructive action.
+
+## 7. Panel: parallel agents and team reasoning (v2.1)
+`scripts/panel.ps1` / `panel.sh` run several role-based helpers **in parallel** (cap 5, default 3), write a run dir with `board.md`, per-entry `*.out.md`, and never show the user raw logs. Entry syntax `role[:agent[@model]]`.
+
+| Goal | Command (PowerShell; bash flags in the script header) |
+|---|---|
+| **Diverge**: independent answers from different model families | `panel.ps1 -TaskFile t.md -Roles "proposer:agy,proposer:codex,proposer:opencode"` |
+| **Blind critique**: critics get anonymised, shuffled answers (no authorship, no reasoning trace) | `panel.ps1 -Critique <rundir> -Roles "skeptic:opencode,methodologist:codex"` |
+| **Race** (Orca): same task, one worktree per entry, compare diffs, merge the winner yourself | `panel.ps1 -TaskFile t.md -Mode write -Isolate feat -Dir <repo> -Roles "quick:codex,quick:opencode,quick:agy"` |
+| **Merge** answers into agreement / disagreement / next checks | `panel.ps1 -Critique <rundir> -Roles "synthesizer:agy"` |
+
+Use a panel only for hard, ambiguous or high-stakes questions (design choice, root cause, claim about to ship) and for independent second opinions; a lookup or mechanical edit needs one helper. Full method: `references/team-reasoning.md`.
+
+Claude's duties: (1) write a self-contained `task.md`; (2) pick a `-Strategy`; (3) **adjudicate with evidence** (open the cited file, run the test, check the source), never by counting votes; (4) writer and reviewer must be different families; (5) report one line per round (entries, agents, outcome); (6) treat any entry with status `BLOCKED`/`QUESTION` like exit 4/5 above; (7) if `board.md` shows a main-checkout WARNING, stop and inspect before merging.
+
+## 8. Scientific research (v2.1)
+Follow `references/research.md`: question -> literature (`paper-lookup`, `literature-review`; helper-suggested references stay UNVERIFIED until the DOI/PMID is confirmed) -> hypotheses with falsifiers (3 proposers) -> design audit (`methodologist`) -> run (Claude/user only; helpers never launch long/GPU jobs or touch raw data) -> analysis (`statistical-analysis` skill; `replicator` recomputes headline numbers) -> blind critique -> report with an evidence ledger and reproducibility block. Never fabricate authors, DOIs, numbers or results; separate exploratory from confirmatory findings.
+
+OpenCode specifics (roles, free-tier patterns, safety notes): `references/opencode-orchestration.md`. Claude-side reviewers: subagents `skeptic` and `methodologist` (`~/.claude/agents/`).
