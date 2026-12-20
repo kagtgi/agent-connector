@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-connector router v2.2.0 for macOS / Linux (Windows: use delegate.ps1).
+# agent-connector router v2.3.0 for macOS / Linux (Windows: use delegate.ps1).
 # Usage: delegate.sh [-a auto|agy|codex|opencode] [-P fast|balanced|deep|code|review|claude-agy|free]
 #                    [-m read|write|turbo] [-d DIR] [-M MODEL] [-E low|medium|high|xhigh]
 #                    [-C CONV_ID] [-R] [-W] [-I TASK_SLUG] [-G OPENCODE_AGENT] [-O OUT_FILE] [-L MAX_CHARS] [-T TIMEOUT_SEC]

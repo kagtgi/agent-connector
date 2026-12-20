@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.3.0 - 2026-12-21
+Optional Orca backend and a tighter skill description.
+- **`scripts/orca-plan.mjs`:** `status` (locates the Orca CLI via `ORCA_CLI_COMMAND`, PATH, the Windows install dir or the macOS app bundle; on Linux only `orca-ide`, never the GNOME screen reader; reports app state, installed agent ids, best agent per category), `pick --category ... [--exclude ...]` (live agy/codex quota via `quota.mjs`, maps to Orca ids `antigravity` / `codex` / `opencode`, skips exhausted, excluded and uninstalled agents, never suggests legacy `gemini` or `claude` workers), `spec` (role + strategy + scope + constraints + deliverable; `--answers-dir` writes anonymised, shuffled blind-critique material and keeps the key outside the spec folder), `command` (prints the `worker-start` line).
+- **`references/orca.md`:** when to use Orca vs the headless router, rules from Orca's own orchestration guide (end the turn, never poll, spec files), agent id table, permissions caveat (Orca launches agents with the flags set in its Settings, e.g. skip-permissions, so read-only specs are advisory: isolated worktrees, fenced paths, no auto-merge/push, headless router when enforcement matters), nesting-limit recommendation, race / fan-out / blind-critique patterns.
+- **SKILL.md section 9** and a shorter description (1618 -> 783 chars) with the important triggers first so they survive truncation in skill listings.
+- Tested live: `status` with Orca stopped, `pick` (quota-aware, exclusion, ranking), `spec` (role, strategy, scope, blind answers), `command`, error paths. **Not tested:** an actual `worker-start`, because Orca was not running during this release and starting workers would launch skip-permissions agents in your own workspaces; `orca agent installed` output was captured earlier from a running Orca (7 agents).
+
 ## 2.2.0 - 2026-12-11
 Precise quota checks for agy and codex.
 - **`scripts/quota.mjs`** (+ `quota.ps1` / `quota.sh` wrappers): live quota for both CLIs. agy: `agy usage --json` (raw `remaining_fraction`, because the text output rounds 0.16% left to "0%"; disabled windows ignored; pools mapped by model: Gemini vs Claude/GPT). codex: `account/rateLimits/read` over `codex app-server` (5h and weekly windows, reached flags, credits). No credentials, account ids or credit ids are read into output. `--check agent:model` exits 0 ok / 10 low / 11 exhausted / 12 unknown; `--json`; 2 min cache.

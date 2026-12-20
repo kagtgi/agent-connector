@@ -1,10 +1,12 @@
-# agent-connector  `v2.2.0`
+# agent-connector  `v2.3.0`
 
 A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS/Linux) that lets Claude hand heavy, parallel, or token-intensive work to other local AI coding CLIs, so you **save 60–80% Claude quota** while **keeping output quality high**: Antigravity `agy` (Gemini 4 Hydrogen / Carbon / Neon + Antigravity's separate Claude pool), OpenAI Codex, and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
 ![architecture](assets/architecture.png)
 
 Claude stays the orchestrator (plan, decide, integrate, verify). Bulk reading, repo mapping, boilerplate, tests, multi-file refactors, and independent cross-model reviews go to the helpers.
+
+**New in v2.3:** an optional **Orca backend**. When you ask for Orca workers (visible chats, a worktree per branch, task DAGs, `ask`/`reply`), Claude uses [Orca](https://github.com/stablyai/orca)'s `orchestration` skill and this skill adds what Orca lacks: `orca-plan.mjs` finds the Orca CLI (even off PATH), picks the Orca agent id per category **by live agy/codex quota** (`antigravity`, `codex`, `opencode`; never legacy `gemini`), writes role/strategy-based Task specs, and builds anonymised blind-critique specs. Headless `delegate`/`panel` stays the default for quick, read-only or scripted jobs. See [references/orca.md](skills/multi-agent-delegate/references/orca.md).
 
 **New in v2.2:** precise **quota checks for agy and codex**. `quota.ps1` / `quota.sh` print live numbers (agy pools and windows from `agy usage --json` with raw fractions, codex 5h and weekly windows from `codex app-server`), the router and `panel` check before every step and skip an exhausted pool with the reason and reset time, a real runtime quota error starts a short cooldown, and Claude is told to plan around the numbers. Needs Node.js for exact figures (falls back to agy's rounded text without it).
 
@@ -98,6 +100,15 @@ Useful flags: `-ConversationId` / `-C <id>` (resume a specific `conv=<id>` safel
 Worktree helper: `wt.ps1 new|list|diff|remove -Task <slug> -Cli <cli> -Repo <dir>` (bash: `wt.sh new|list|diff|remove <task> <cli> <repo>`); `diff -OutFile` writes the diff for a reviewer.
 
 Exit codes: `0` ok, `2` bad args, `3` no agent answered, `4` blocked on a permission, `5` helper asked a question.
+
+## Orca workers (optional)
+```powershell
+node ~/.claude/skills/multi-agent-delegate/scripts/orca-plan.mjs status                       # Orca CLI/app state, agent ids, best agent per category
+node .../orca-plan.mjs pick --category review --exclude codex                                # quota-aware, writer != reviewer
+node .../orca-plan.mjs spec --role quick --task-file t.md --out spec.md --edit "a.py" --test "pytest -q"
+node .../orca-plan.mjs command --agent codex --spec-file spec.md --name fix-a                # prints the worker-start line
+```
+Orca starts agents with the launch command set in its own Settings (often `--dangerously-skip-permissions`), so a spec's "read-only" is advisory there: writers get their own `new-child` worktree, specs fence the editable paths, and nothing is merged or pushed automatically. Use the headless router when an enforced read-only mode matters.
 
 ## Quota (agy + codex)
 ```powershell
