@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-connector router v2.3.0 for macOS / Linux (Windows: use delegate.ps1).
+# agent-connector router v2.4.0 for macOS / Linux (Windows: use delegate.ps1).
 # Usage: delegate.sh [-a auto|agy|codex|opencode] [-P fast|balanced|deep|code|review|claude-agy|free]
 #                    [-m read|write|turbo] [-d DIR] [-M MODEL] [-E low|medium|high|xhigh]
 #                    [-C CONV_ID] [-R] [-W] [-I TASK_SLUG] [-G OPENCODE_AGENT] [-O OUT_FILE] [-L MAX_CHARS] [-T TIMEOUT_SEC]
@@ -49,6 +49,8 @@ fi
 [ -d "$DIR" ] || { echo "Dir not found: $DIR" >&2; exit 2; }
 case $MODE in read|write|turbo) ;; *) echo "bad mode: $MODE" >&2; exit 2;; esac
 
+if [ -n "$ROLE" ]; then case $ROLE in *[!a-z0-9_-]*) echo "[delegate] bad -r role '$ROLE'" >&2; exit 2;; esac; [ -f "$(dirname "$0")/../roles/$ROLE.md" ] || { echo "[delegate] unknown -r role '$ROLE'" >&2; exit 2; }; fi
+if [ -n "$STRATEGY" ]; then case $STRATEGY in *[!a-z0-9_-]*) echo "[delegate] bad -s strategy '$STRATEGY'" >&2; exit 2;; esac; fi
 # -I <slug>: give this writer its own git worktree (agent/<cli>/<slug>) for ANY agent; DIR becomes that worktree.
 if [ -n "$ISOLATE" ]; then
   if [ "$MODE" = read ]; then echo "[delegate] -I ignored in read mode (readers share the checkout)" >&2
@@ -201,7 +203,7 @@ quota_state() {
 quota_cooldown() { [ "$HAVE_NODE" = 1 ] && node "$QUOTA_JS" --mark "$1:$2" >/dev/null 2>&1; return 0; }
 
 run_agy() {
-  local m="$1" eff="$2" exe mode err_tmp out_tmp prompt_tmp send_prompt
+  local m="$1" eff="$2" exe mode err_tmp out_tmp prompt_tmp prompt_dir send_prompt
   exe=$(find_agy) || { echo "[agy] real Antigravity CLI not installed" >&2; return 127; }
   case $MODE in write) mode=accept-edits;; turbo) mode=auto;; *) mode=plan;; esac
   local args=(--model "$m" --mode "$mode" --disable-slash-commands --output-format json --print-timeout "${TIMEOUT}s")
@@ -213,16 +215,17 @@ run_agy() {
   prompt_tmp=""
   send_prompt="$FULL_PROMPT"
   if [ "${#FULL_PROMPT}" -gt 24000 ]; then
-    prompt_tmp=$(mktemp)
+    prompt_dir=$(mktemp -d "${TMPDIR:-/tmp}/delegate-prompt.XXXXXX")
+    prompt_tmp="$prompt_dir/task.txt"
     printf '%s' "$FULL_PROMPT" > "$prompt_tmp"
-    args+=(--add-dir "$(dirname "$prompt_tmp")")
+    args+=(--add-dir "$prompt_dir")
     send_prompt="Read the full task instructions in \"$prompt_tmp\" and execute them exactly."
   fi
 
   out_tmp=$(mktemp); err_tmp=$(mktemp)
   ( cd "$DIR" && "$exe" "${args[@]}" -p "$send_prompt" ) >"$out_tmp" 2>"$err_tmp"
   local rc=$?
-  [ -n "$prompt_tmp" ] && rm -f "$prompt_tmp"
+  [ -n "$prompt_tmp" ] && rm -rf "$(dirname "$prompt_tmp")"
 
   STEP_CONV=""
   if [ $rc -eq 0 ] && parsed=$(parse_agy_json < "$out_tmp"); then
@@ -337,7 +340,7 @@ for step in "${PLAN[@]}"; do
   secs=$(( $(date +%s) - t0 ))
   say "$ag finished in ${secs}s (exit $rc)"
 
-  if printf '%s' "$STEP_OUT" | grep -q '<<<QUESTION>>>' && printf '%s' "$STEP_OUT" | grep -Eq '^[[:space:]]*Q:[[:space:]]*[^[:space:]]'; then
+  if [ $rc -eq 0 ] && printf '%s' "$STEP_OUT" | grep -q '<<<QUESTION>>>' && printf '%s' "$STEP_OUT" | grep -Eq '^[[:space:]]*Q:[[:space:]]*[^<[:space:]]'; then
     echo "[agent=$ag] QUESTION: answer from context or ask the user, then rerun with -A." >&2
     printf '%s\n' "$STEP_OUT" | sed -n '/<<<QUESTION>>>/,/<<<END>>>/p'; exit 5
   fi
@@ -360,7 +363,7 @@ for step in "${PLAN[@]}"; do
       exit 0
     fi
     if [ "$MAX_CHARS" -gt 0 ] && [ "$len" -gt "$MAX_CHARS" ]; then
-      spill=$(mktemp /tmp/delegate-out-XXXXXX.txt)
+      spill=$(mktemp "${TMPDIR:-/tmp}/delegate-out.XXXXXX")
       printf '%s\n' "$STEP_OUT" > "$spill"
       head_len=$(( MAX_CHARS * 7 / 10 ))
       tail_len=$(( MAX_CHARS - head_len ))
@@ -376,7 +379,7 @@ for step in "${PLAN[@]}"; do
   fi
 
   if [ $rc -eq 127 ]; then echo "[$ag] not installed" >&2
-  elif printf '%s' "$STEP_OUT" | grep -Eqi "$HARD_QUOTA_RX"; then quota_cooldown "$ag" "$sm"; say "$ag ($sm) hit a quota or rate limit at run time: pool on cooldown, trying next"; QUOTA_SKIPS="$QUOTA_SKIPS | $ag ($sm): runtime quota error"
+  elif printf '%s' "${STEP_OUT//"$FULL_PROMPT"/}" | grep -Eqi "$HARD_QUOTA_RX"; then quota_cooldown "$ag" "$sm"; say "$ag ($sm) hit a quota or rate limit at run time: pool on cooldown, trying next"; QUOTA_SKIPS="$QUOTA_SKIPS | $ag ($sm): runtime quota error"
   elif printf '%s' "$STEP_OUT" | grep -Eqi "$QUOTA_RX"; then echo "[$ag] ($sm) auth/network/model problem, trying next" >&2
   else echo "[$ag] ($sm) failed (exit $rc): $(printf '%s' "$STEP_OUT" | tail -c 400)" >&2; fi
 done

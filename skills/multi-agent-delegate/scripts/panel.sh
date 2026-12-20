@@ -43,7 +43,7 @@ if [ -n "$CRITIQUE" ]; then
 fi
 [ -n "$TASK_TEXT" ] || { echo "[panel] need -t TASK or -f TASK_FILE" >&2; exit 2; }
 
-[ -z "$OUT" ] && OUT="${TMPDIR:-/tmp}/agent-connector/runs/$(date +%Y%m%d-%H%M%S)$([ -n "$CRITIQUE" ] && echo -critique)"
+[ -z "$OUT" ] && OUT="${TMPDIR:-/tmp}/agent-connector/runs/$(date +%Y%m%d-%H%M%S)-$$$([ -n "$CRITIQUE" ] && echo -critique)"
 mkdir -p "$OUT"
 printf '%s' "$TASK_TEXT" > "$OUT/task.md"
 
@@ -70,6 +70,7 @@ for spec in "${SPECS[@]}"; do
   [ -n "$spec" ] || continue
   role=${spec%%:*}; agent=auto; model=""
   if [ "$spec" != "$role" ]; then rest=${spec#*:}; agent=${rest%%@*}; [ "$rest" != "$agent" ] && model=${rest#*@}; fi
+  case $role in *[!a-z0-9_-]*) echo "[panel] bad role '$role'" >&2; exit 2;; esac
   [ -f "$SKILL_ROOT/roles/$role.md" ] || { echo "[panel] unknown role '$role'" >&2; exit 2; }
   case $agent in auto|agy|codex|opencode) ;; *) echo "[panel] bad agent '$agent'" >&2; exit 2;; esac
   c=$(declare_count "$role"); name=$role; [ "$c" -gt 0 ] && name="$role-$((c+1))"
@@ -100,7 +101,7 @@ make_brief() { # $1 = entry name
       echo 'Use your role. Reference answers as "Answer N". Be concrete; <= 30 lines.'; echo
       printf '%s' "$CRIT_BLOCK"; } > "$f"
   else
-    { echo "$TASK_TEXT"; echo; echo "Work independently; other agents get the same task. Be concise (<= 30 lines)."; } > "$f"
+    { printf '%s\n' "$TASK_TEXT"; echo; echo "Work independently; other agents get the same task. Be concise (<= 30 lines)."; } > "$f"
   fi
   echo "$f"
 }
@@ -115,6 +116,7 @@ start_entry() { # $1 = index
   [ "${EAGENT[$i]}" != auto ] && args+=(-a "${EAGENT[$i]}")
   [ -n "${EMODEL[$i]}" ] && args+=(-M "${EMODEL[$i]}")
   [ -n "$STRATEGY" ] && args+=(-s "$STRATEGY")
+  [ "$NOPREFLIGHT" = 1 ] && args+=(-N)
   [ "$GUARD" = 1 ] && args+=(-I "$ISOLATE-$name")
   bash "$DELEGATE" "${args[@]}" >"$OUT/$name.log" 2>"$OUT/$name.err" &
   PIDS[$i]=$!
@@ -141,7 +143,7 @@ for i in "${!NAMES[@]}"; do
   wt=$(printf '%s' "$head" | sed -n 's/.*wt=\([^ ]*\).*/\1/p')
   case $code in 0) st=ok; ok=$((ok+1));; 99) st=QUOTA-SKIP;; 3) st=no-agent;; 4) st=BLOCKED;; 5) st=QUESTION;; *) st="exit$code";; esac
   diff=""; [ "$code" = 99 ] && diff=${ESKIP[$i]}
-  if [ -n "$wt" ] && [ -d "$wt" ]; then diff=$(git -C "$wt" diff --stat HEAD 2>/dev/null | tail -n 1); [ -z "$diff" ] && diff="no tracked changes"; fi
+  if [ -n "$wt" ] && [ -d "$wt" ]; then git -C "$wt" add -N . 2>/dev/null; cur_br=$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null); base_ref=$(git -C "$wt" config --get "branch.$cur_br.agentconnectorbase" 2>/dev/null); diff=$(git -C "$wt" diff --stat "${base_ref:-HEAD}" 2>/dev/null | tail -n 1); [ -z "$diff" ] && diff="no tracked changes"; fi
   chars=""; [ -f "$OUT/$name.out.md" ] && chars=$(wc -c < "$OUT/$name.out.md" | tr -d ' ')
   [ "$code" = 99 ] && { ag=${EAGENT[$i]}; mo=${EMODEL[$i]}; }
   ROWS="$ROWS| $name | $ag | $mo | $st | $tm | $chars | $wt | $diff |"$'\n'

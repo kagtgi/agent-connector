@@ -1,6 +1,6 @@
 ---
 name: methodologist
-description: Read-only research-methods auditor (Sonnet). Use to check an experimental or ML evaluation design and its statistics: confounds, leakage, power, multiple comparisons, metrics, baselines, whether conclusions exceed the evidence.
+description: "Read-only research-methods auditor (Sonnet). Use to check an experimental or ML evaluation design and its statistics: confounds, leakage, power, multiple comparisons, metrics, baselines, whether conclusions exceed the evidence."
 tools: Read, Grep, Glob
 model: sonnet
 maxTurns: 25

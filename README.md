@@ -1,12 +1,10 @@
-# agent-connector  `v2.3.0`
+# agent-connector  `v2.4.0`
 
 A [Claude Code](https://claude.com/claude-code) skill (Windows and macOS/Linux) that lets Claude hand heavy, parallel, or token-intensive work to other local AI coding CLIs, so you **save 60–80% Claude quota** while **keeping output quality high**: Antigravity `agy` (Gemini 4 Hydrogen / Carbon / Neon + Antigravity's separate Claude pool), OpenAI Codex, and OpenCode. If an agent hits a quota or rate limit, the router falls through to the next one.
 
 ![architecture](assets/architecture.png)
 
 Claude stays the orchestrator (plan, decide, integrate, verify). Bulk reading, repo mapping, boilerplate, tests, multi-file refactors, and independent cross-model reviews go to the helpers.
-
-**New in v2.3:** an optional **Orca backend**. When you ask for Orca workers (visible chats, a worktree per branch, task DAGs, `ask`/`reply`), Claude uses [Orca](https://github.com/stablyai/orca)'s `orchestration` skill and this skill adds what Orca lacks: `orca-plan.mjs` finds the Orca CLI (even off PATH), picks the Orca agent id per category **by live agy/codex quota** (`antigravity`, `codex`, `opencode`; never legacy `gemini`), writes role/strategy-based Task specs, and builds anonymised blind-critique specs. Headless `delegate`/`panel` stays the default for quick, read-only or scripted jobs. See [references/orca.md](skills/multi-agent-delegate/references/orca.md).
 
 **New in v2.2:** precise **quota checks for agy and codex**. `quota.ps1` / `quota.sh` print live numbers (agy pools and windows from `agy usage --json` with raw fractions, codex 5h and weekly windows from `codex app-server`), the router and `panel` check before every step and skip an exhausted pool with the reason and reset time, a real runtime quota error starts a short cooldown, and Claude is told to plan around the numbers. Needs Node.js for exact figures (falls back to agy's rounded text without it).
 
@@ -40,7 +38,7 @@ You need at least one CLI installed and logged in. Check what your account can u
 | `review` | subagent `critic` or `-Profile review` | the other model family than the writer |
 | `writing` | `-Profile balanced` | `-Profile free` |
 
-- **Paid pool:** Claude Code, Codex, `agy`. **Free pool:** OpenCode. Caps: 3 paid and 5 free helpers in flight, 1 writer per worktree.
+- **Paid pool:** Claude Code, Codex, `agy`. **Free pool:** OpenCode. Caps: 3 paid and 5 free helpers in flight (a guideline Claude follows; panel enforces 5 in total), 1 writer per worktree.
 - **One writer per worktree** (`agent/<cli>/<task>`, `<repo>.wt/<cli>-<task>`); readers share the checkout; two writers never own the same file; writer != reviewer family; no auto-merge, no push.
 - Helpers cannot spawn helpers. A cheaper category that fails twice escalates one level.
 - Details: [`references/routing.md`](skills/multi-agent-delegate/references/routing.md), [`references/isolation.md`](skills/multi-agent-delegate/references/isolation.md), OpenCode template [`references/opencode-agents.jsonc`](skills/multi-agent-delegate/references/opencode-agents.jsonc).
@@ -101,15 +99,6 @@ Worktree helper: `wt.ps1 new|list|diff|remove -Task <slug> -Cli <cli> -Repo <dir
 
 Exit codes: `0` ok, `2` bad args, `3` no agent answered, `4` blocked on a permission, `5` helper asked a question.
 
-## Orca workers (optional)
-```powershell
-node ~/.claude/skills/multi-agent-delegate/scripts/orca-plan.mjs status                       # Orca CLI/app state, agent ids, best agent per category
-node .../orca-plan.mjs pick --category review --exclude codex                                # quota-aware, writer != reviewer
-node .../orca-plan.mjs spec --role quick --task-file t.md --out spec.md --edit "a.py" --test "pytest -q"
-node .../orca-plan.mjs command --agent codex --spec-file spec.md --name fix-a                # prints the worker-start line
-```
-Orca starts agents with the launch command set in its own Settings (often `--dangerously-skip-permissions`), so a spec's "read-only" is advisory there: writers get their own `new-child` worktree, specs fence the editable paths, and nothing is merged or pushed automatically. Use the headless router when an enforced read-only mode matters.
-
 ## Quota (agy + codex)
 ```powershell
 pwsh -File ~/.claude/skills/multi-agent-delegate/scripts/quota.ps1          # table; add -Json, or -Check agy:gemini-4-neon-high (exit 0 ok, 10 low, 11 exhausted, 12 unknown)
@@ -146,7 +135,7 @@ Claude does not delegate once and stop. It runs a loop: delegate -> read -> veri
 Long jobs run in the background; Claude tells you in one line what was delegated and to whom, and relays status when done. Helpers never guess: if information is missing they return a question (exit code 5). Claude answers it from context when it safely can, otherwise it asks you in Claude Code Desktop (an `AskUserQuestion` prompt with the helper's options) and reruns the helper with your answer (`-Answers` / `-A`). Permission blocks are asked the same way.
 
 ## Platform notes
-- Windows scripts were tested end to end on Windows 11 (all 4 quota pools, UTF-8, `-ConversationId` resume, `-PromptFile`/`-OutFile`, exit 0/3/5 checks, and false-positive guards). The macOS/Linux scripts were syntax-checked (`bash -n`) with Unix `LF` line endings; issues on real macOS/Linux are welcome.
+- Windows scripts were tested end to end on Windows 11 (v1.x: all 4 quota pools, UTF-8, `-ConversationId` resume, `-PromptFile`/`-OutFile`, exit 0/3/5 checks, and false-positive guards; since v2.2 the agy Gemini pool was exhausted during testing, so a v2.x agy success path, `-Isolate` with agy, turbo and exit 4 (BLOCKED) were never exercised live). The macOS/Linux scripts were syntax-checked (`bash -n`) with Unix `LF` line endings; issues on real macOS/Linux are welcome.
 - v2.2 quota checks were tested live on Windows 11 (agy pools exhausted and codex healthy: skip, warn, cooldown, forced thresholds, no-Node fallback, panel skip). v2.1 was tested live on Windows 11 (PowerShell 7 and Git Bash): `panel` diverge, blind critique and race (codex + opencode, worktree per entry, main checkout untouched), inline OpenCode roles, `-Role`/`-Strategy`, and the agy quota preflight (agy skipped while its pool was at 0%). Not exercised live: `agy` inside a panel (its quota was exhausted during testing), and everything on a real macOS/Linux machine. The Claude subagent files (`skeptic`, `methodologist`) were not run in a live session.
 - OpenCode is always run as `opencode run --standalone` (private server). If your OpenCode CLI is V2 and Desktop is V1, avoid bare `opencode serve/models/attach` unless you know it is safe.
 - The old standalone Gemini CLI is rejected by Google. The scripts find the real Antigravity CLI by executable/capability and skip the stale npm `agy.cmd` shim.

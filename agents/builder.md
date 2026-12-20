@@ -1,6 +1,6 @@
 ---
 name: builder
-description: Implementer (Sonnet) for a well-specified, bounded change: boilerplate, tests, a localized refactor, a fix whose cause is already known. Runs in its own temporary git worktree so parallel builders cannot collide. Give it exact files, constraints, and the test command.
+description: "Implementer (Sonnet) for a well-specified, bounded change: boilerplate, tests, a localized refactor, a fix whose cause is already known. Runs in its own temporary git worktree so parallel builders cannot collide. Give it exact files, constraints, and the test command."
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: sonnet
 isolation: worktree

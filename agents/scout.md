@@ -1,6 +1,6 @@
 ---
 name: scout
-description: Read-only codebase scout (Haiku). Use proactively BEFORE reading code yourself: locating files/symbols, mapping a module, "where is X used", summarizing logs or docs. Returns path:line citations, never edits.
+description: "Read-only codebase scout (Haiku). Use proactively BEFORE reading code yourself: locating files/symbols, mapping a module, \"where is X used\", summarizing logs or docs. Returns path:line citations, never edits."
 tools: Read, Grep, Glob
 model: haiku
 maxTurns: 25

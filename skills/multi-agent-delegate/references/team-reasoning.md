@@ -25,13 +25,13 @@ analysis, claims you are about to ship). Not for lookups or mechanical edits: on
 | Same prompt to N agents, each in its own worktree, compare, merge winner | `panel -Mode write -Isolate <slug> -Roles "quick:codex,quick:opencode,quick:agy"`; the board shows diff stats; you diff, test, then merge ONE branch yourself |
 | Status board across agents | `board.md` in the run dir; also report one line per round to the user |
 | Line-level feedback to an agent | resume the same conversation: `-ConversationId <id>` (agy / opencode) with a short fix list (file:line + what is wrong) |
-| Usage / quota tracking | quota preflight skips agy pools at 0%; `agy usage` for detail |
+| Usage / quota tracking | quota preflight skips pools under 3% (warns under 15%); `agy usage` for detail |
 | Worktree per task | `-Isolate` on every writer; readers share the checkout |
 
 ## Rules that keep it honest
 - Writers and their reviewers are different model families. Never let the proposer also be the only critic.
 - Diversity beats count: 3 different families > 5 copies of one.
-- Cap: <= 3 paid helpers and <= 5 free helpers in flight (panel enforces `-MaxParallel` <= 5).
+- Cap: <= 3 paid helpers and <= 5 free helpers in flight (panel only enforces `-MaxParallel` <= 5 in total, so keep paid entries to 3 yourself).
 - A panel is advice. You verify before you act; a unanimous wrong answer is still wrong.
 - Never put secrets or private data in a task file. Helpers send prompts to third-party providers.
 - If helpers disagree and a cheap check can settle it, run the check instead of another round.

@@ -20,11 +20,14 @@ case "$act" in
     git -C "$top" rev-parse --verify --quiet "refs/heads/$branch" >/dev/null && die "branch exists: $branch"
     mkdir -p "$(dirname "$path")"
     git -C "$top" worktree add -b "$branch" "$path" "$base" >&2
+    base_sha=$(git -C "$top" rev-parse --verify "$base" 2>/dev/null) && git -C "$top" config "branch.$branch.agentconnectorbase" "$base_sha"
     echo "$path" ;;
   diff)
     [ -d "$path" ] || die "no such worktree: $path"
     git -C "$path" add -N . 2>/dev/null || true
-    mb="$(git -C "$path" merge-base HEAD "$base" 2>/dev/null || echo "$base")"
+    cur_br=$(git -C "$path" rev-parse --abbrev-ref HEAD 2>/dev/null)
+    mb=$(git -C "$path" config --get "branch.$cur_br.agentconnectorbase" 2>/dev/null)
+    [ -n "$mb" ] || mb="$(git -C "$path" merge-base HEAD "$base" 2>/dev/null || echo "$base")"
     git -C "$path" diff "$mb" ;;
   remove)
     [ -d "$path" ] || die "no such worktree: $path"

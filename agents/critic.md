@@ -1,6 +1,6 @@
 ---
 name: critic
-description: Independent read-only reviewer (Sonnet). Use after a writer finishes: reviews a diff file or named files for correctness bugs, regressions, security issues, missing tests, and for ML code train/test leakage and silent metric errors. Prefer a different model family than the writer for important changes.
+description: "Independent read-only reviewer (Sonnet). Use after a writer finishes: reviews a diff file or named files for correctness bugs, regressions, security issues, missing tests, and for ML code train/test leakage and silent metric errors. Prefer a different model family than the writer for important changes."
 tools: Read, Grep, Glob
 model: sonnet
 maxTurns: 25

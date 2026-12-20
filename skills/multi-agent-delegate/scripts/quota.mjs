@@ -25,13 +25,13 @@ const opt = (n, d = '') => { const i = argv.indexOf(n); return i >= 0 && argv[i 
 const MIN = Number(opt('--min', process.env.DELEGATE_MIN_REMAINING || 3));
 const LOW = Number(opt('--low', process.env.DELEGATE_LOW_REMAINING || 15));
 const TTL_MS = 120_000;
-const dir = path.join(os.tmpdir(), 'agent-connector');
+const dir = path.join(os.tmpdir(), 'agent-connector' + (typeof process.getuid === 'function' ? '-' + process.getuid() : ''));
 const cacheFile = path.join(dir, 'quota-cache.json');
 const coolFile = path.join(dir, 'cooldown.json');
-fs.mkdirSync(dir, { recursive: true });
+fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
-const writeJson = (f, o) => { try { fs.writeFileSync(f, JSON.stringify(o)); } catch { /* best effort */ } };
+const writeJson = (f, o) => { try { const t = f + '.' + process.pid + '.tmp'; fs.writeFileSync(t, JSON.stringify(o), { mode: 0o600 }); fs.renameSync(t, f); } catch { /* best effort */ } };
 
 // ---------- agy ----------
 function findAgy() {
@@ -44,9 +44,10 @@ function findAgy() {
   } else {
     cands.push(path.join(os.homedir(), '.local', 'bin', 'agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy');
   }
-  for (const c of cands) if (fs.existsSync(c)) return c;
+  const real = (c) => { const h = spawnSync(c, ['--help'], { encoding: 'utf8', timeout: 15_000 }); const s = (h.stdout || '') + (h.stderr || ''); return s.includes('--print') && s.includes('--mode'); };
+  for (const c of cands) if (fs.existsSync(c) && real(c)) return c;
   const w = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['agy'], { encoding: 'utf8' });
-  for (const l of (w.stdout || '').split(/\r?\n/).filter(Boolean)) if (!/\.cmd$/i.test(l)) return l.trim();
+  for (const l of (w.stdout || '').split(/\r?\n/).filter(Boolean)) if (!/\.cmd$/i.test(l) && real(l.trim())) return l.trim();
   return '';
 }
 
@@ -84,10 +85,12 @@ function queryCodex() {
     try { p = spawn('codex app-server', { shell: true, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true }); }
     catch { return resolve({ error: 'codex not runnable' }); }
     let buf = ''; let done = false;
-    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); try { p.stdin.end(); } catch { /* */ } setTimeout(() => killTree(p), 150); resolve(v); };
+    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); try { p.stdin.end(); } catch { /* */ } killTree(p); resolve(v); };
     const timer = setTimeout(() => finish({ error: 'codex app-server timeout' }), 20_000);
     const send = (o) => { try { p.stdin.write(JSON.stringify(o) + '\n'); } catch { /* */ } };
     p.on('error', () => finish({ error: 'codex not installed' }));
+    p.on('close', () => finish({ error: 'codex app-server exited' }));
+    p.stdin.on('error', () => {});
     p.stderr.on('data', () => {});
     p.stdout.on('data', (d) => {
       buf += d; let i;

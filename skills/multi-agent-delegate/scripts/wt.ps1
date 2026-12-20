@@ -35,6 +35,8 @@ switch ($Action) {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
     & git -C $top worktree add -b $branch $path $Base 2>&1 | ForEach-Object { [Console]::Error.WriteLine($_) }
     if ($LASTEXITCODE -ne 0) { Die 'git worktree add failed' }
+    $baseSha = (& git -C $top rev-parse --verify $Base 2>$null | Select-Object -First 1)
+    if ($baseSha) { & git -C $top config "branch.$branch.agentconnectorbase" $baseSha.Trim() }
     Write-Output $path
   }
   'list' {
@@ -45,7 +47,9 @@ switch ($Action) {
     if (-not (Test-Path -LiteralPath $path)) { Die "no such worktree: $path" }
     # merge-base diff incl. uncommitted + untracked-as-intent-to-add, so reviewers see everything the writer did
     & git -C $path add -N . 2>$null
-    $mb = (& git -C $path merge-base HEAD $Base 2>$null); if (-not $mb) { $mb = $Base }
+    $curBr = (& git -C $path rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1)
+    $mb = (& git -C $path config --get "branch.$curBr.agentconnectorbase" 2>$null | Select-Object -First 1)
+    if (-not $mb) { $mb = (& git -C $path merge-base HEAD $Base 2>$null); if (-not $mb) { $mb = $Base } }
     $d = & git -C $path diff $mb.Trim() 2>&1 | Out-String
     if ($OutFile) {
       $p = Split-Path -Parent $OutFile; if ($p -and -not (Test-Path $p)) { New-Item -ItemType Directory -Force $p | Out-Null }

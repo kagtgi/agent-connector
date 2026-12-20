@@ -44,7 +44,7 @@ if ($Critique) {
 if (-not $taskText.Trim()) { [Console]::Error.WriteLine('[panel] need -Task or -TaskFile'); exit 2 }
 
 # ---- run dir ----
-if (-not $Out) { $Out = Join-Path ([IO.Path]::GetTempPath()) ("agent-connector\runs\" + (Get-Date -Format 'yyyyMMdd-HHmmss') + $(if ($Critique) { '-critique' } else { '' })) }
+if (-not $Out) { $Out = Join-Path ([IO.Path]::GetTempPath()) ("agent-connector\runs\" + (Get-Date -Format 'yyyyMMdd-HHmmss') + "-$PID" + $(if ($Critique) { '-critique' } else { '' })) }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 [IO.File]::WriteAllText((Join-Path $Out 'task.md'), $taskText, [Text.UTF8Encoding]::new($false))
 
@@ -72,7 +72,7 @@ $seen = @{}
 foreach ($spec in ($Roles -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
   $role = $spec; $agent = 'auto'; $model = ''
   if ($spec -match '^([^:]+):(.+)$') { $role = $Matches[1]; $rest = $Matches[2]; if ($rest -match '^([^@]+)@(.+)$') { $agent = $Matches[1]; $model = $Matches[2] } else { $agent = $rest } }
-  if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) "roles\$role.md"))) { [Console]::Error.WriteLine("[panel] unknown role '$role'"); exit 2 }
+  if ($role -notmatch '^[a-z0-9_-]+$' -or -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) "roles\$role.md"))) { [Console]::Error.WriteLine("[panel] unknown role '$role'"); exit 2 }
   if ($agent -notin 'auto','agy','codex','opencode') { [Console]::Error.WriteLine("[panel] bad agent '$agent'"); exit 2 }
   $seen[$role] = 1 + [int]$seen[$role]
   $name = if ($seen[$role] -gt 1) { "$role-$($seen[$role])" } else { $role }
@@ -112,9 +112,11 @@ function New-Brief($e) {
 
 function Start-Entry($e) {
   $brief = New-Brief $e
-  $args = @('-NoProfile','-File',$delegate,'-Role',$e.Role,'-PromptFile',$brief,'-OutFile',(Join-Path $Out "$($e.Name).out.md"),'-Dir',$Dir,'-Mode',$Mode,'-Timeout',[string]$Timeout)
+  $q = { param($s) '"' + ([string]$s).Replace('"', '\"') + '"' }   # Start-Process does not quote array elements that contain spaces
+  $args = @('-NoProfile','-File',(& $q $delegate),'-Role',$e.Role,'-PromptFile',(& $q $brief),'-OutFile',(& $q (Join-Path $Out "$($e.Name).out.md")),'-Dir',(& $q $Dir),'-Mode',$Mode,'-Timeout',[string]$Timeout)
+  if ($NoPreflight) { $args += '-NoPreflight' }
   if ($e.Agent -ne 'auto') { $args += @('-Agent',$e.Agent) }
-  if ($e.Model) { $args += @('-Model',$e.Model) }
+  if ($e.Model) { $args += @('-Model',(& $q $e.Model)) }
   if ($Strategy) { $args += @('-Strategy',$Strategy) }
   if ($Isolate -and $Mode -ne 'read') { $args += @('-Isolate',"$Isolate-$($e.Name)") }
   $e.Start = Get-Date
@@ -156,7 +158,10 @@ foreach ($e in $entries) {
   if ($code -eq 0) { $ok++ }
   $diff = ''
   if ($wt -and (Test-Path -LiteralPath $wt)) {
-    $diff = ((& git -C $wt diff --stat HEAD 2>$null | Select-Object -Last 1) -as [string])
+    & git -C $wt add -N . 2>$null
+    $curBr = (& git -C $wt rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1)
+    $baseRef = (& git -C $wt config --get "branch.$curBr.agentconnectorbase" 2>$null | Select-Object -First 1); if (-not $baseRef) { $baseRef = 'HEAD' }
+    $diff = ((& git -C $wt diff --stat $baseRef 2>$null | Select-Object -Last 1) -as [string])
     if (-not $diff) { $diff = 'no tracked changes' }
   }
   $rows += "| $($e.Name) | $ag | $mo | $status | $tm | $chars | $wt | $diff |"

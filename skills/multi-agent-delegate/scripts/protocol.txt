@@ -6,7 +6,7 @@ OPTIONS: <option 1> | <option 2> | <option 3 (optional)>
 WHY: <one sentence explaining what depends on the answer>
 <<<END>>>
 2. Treat any "Clarifications" section below as authoritative answers.
-3. Follow any explicit output format requested in [task]. Otherwise be maximally concise and high-signal (your output consumes orchestrator quota):
+3. Follow any explicit output format requested in [task]. Otherwise be maximally concise and high-signal (your output is read by the orchestrator and costs it tokens):
    - No filler, preamble, or prompt restatement. Never paste whole files.
    - Lead with a 1-3 line verdict/summary, followed by compact bullets.
    - Cite exact `path:line` for code claims; do not invent symbols, paths, or test results.

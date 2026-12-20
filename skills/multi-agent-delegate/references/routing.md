@@ -9,7 +9,7 @@ This file maps category -> pool -> tool. Change the mapping here, not in prompts
 | **Paid** | Claude Code (main session + Claude subagents), `codex`, `agy` | architecture, hard reasoning, multi-file code, final review |
 | **Free** | `opencode` (DeepSeek free model via `delegate`, Gemini API key if added) | exploration, bulk reading, drafts, boilerplate, first-pass checks |
 
-Run `probe.ps1 -Quick` first. Treat any agy pool showing `0%` weekly remaining as **unavailable** (the router also falls back on quota errors).
+Run `probe.ps1 -Quick` first. The router already skips a pool that is **exhausted** (under 3% in any enabled window) and warns when it is **low** (under 15%); see SKILL.md section 3a. `quota.ps1` shows the exact numbers, and the router also falls back on runtime quota errors.
 
 ## Category table
 | Category | Typical work | Primary | Fallbacks | How to call |
@@ -28,7 +28,7 @@ Rule of thumb for writer/reviewer pairing: codex wrote -> review with `critic` o
 1. **Category workers cannot re-delegate.** Only the orchestrator (the Claude Code main session) spawns helpers. `builder`/`scout`/`critic` have no `Agent` tool; tell CLI helpers in the brief not to launch other agents.
 2. **Readers are free, writers are scarce.** Run as many read-only helpers as useful; run writers only on disjoint files, one worktree each (see `isolation.md`).
 3. **Plan -> delegate -> verify.** The orchestrator writes a short plan (task table), dispatches, then verifies with `git diff --stat`, targeted hunks, and a real test run. Helper summaries are claims, not evidence.
-4. **Concurrency caps** (OmO's `providerConcurrency`): at most **3 paid** helpers and **5 free** helpers in flight at once; at most **1 writer per worktree**, at most **1 `agy`** job at a time unless `probe` shows headroom. Raise only if `probe` shows quota headroom and the user asks.
+4. **Concurrency caps** (OmO's `providerConcurrency`): keep at most **3 paid** (agy, codex) helpers and **5 free** (opencode) helpers in flight at once (panel itself only caps the total at 5, so size a panel by hand); at most **1 writer per worktree**, at most **1 `agy`** job at a time unless `probe` shows headroom. Raise only if `probe` shows quota headroom and the user asks.
 5. **Escalate, don't loop.** If a cheaper category fails twice on the same subtask, escalate one level (`quick` -> `build` -> `code-heavy` -> `deep`) or take it over yourself. Max 6 rounds per subtask.
 6. **Fallback on quota/rate errors only** (the router already does this). A wrong answer is not a reason to silently retry the same model: change the brief or the category.
 

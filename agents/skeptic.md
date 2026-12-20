@@ -1,6 +1,6 @@
 ---
 name: skeptic
-description: Adversarial read-only reviewer (Sonnet). Use to red-team a claim, plan, analysis or conclusion before you trust or ship it: finds flaws, alternative explanations and failure scenarios with the cheapest check for each. Give it the claim and the evidence, not your reasoning.
+description: "Adversarial read-only reviewer (Sonnet). Use to red-team a claim, plan, analysis or conclusion before you trust or ship it: finds flaws, alternative explanations and failure scenarios with the cheapest check for each. Give it the claim and the evidence, not your reasoning."
 tools: Read, Grep, Glob
 model: sonnet
 maxTurns: 25

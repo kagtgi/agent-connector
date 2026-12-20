@@ -46,6 +46,9 @@ if (-not (Test-Path -LiteralPath $Dir)) {
   [Console]::Error.WriteLine("[delegate] Dir not found: $Dir"); exit 2
 }
 
+if ($Role -and ($Role -notmatch '^[a-z0-9_-]+$' -or -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) "roles\$Role.md")))) { [Console]::Error.WriteLine("[delegate] unknown -Role '$Role' (see roles/)"); exit 2 }
+if ($Strategy -and ($Strategy -notmatch '^[a-z0-9_-]+$')) { [Console]::Error.WriteLine("[delegate] bad -Strategy '$Strategy'"); exit 2 }
+
 # -Isolate <task-slug>: give this writer its own git worktree (agent/<cli>/<slug>) for ANY agent; -Dir becomes that worktree.
 $IsolatedDir = ''
 if ($Isolate) {
@@ -72,6 +75,7 @@ $blockedRx = '(?i)\bauto-denied\b|cannot prompt for (?:approval|permission)|tool
 
 $SkillRoot = Split-Path -Parent $PSScriptRoot
 function Get-RoleDef([string]$n) {
+  if ($n -notmatch '^[a-z0-9_-]+$') { return $null }
   $f = Join-Path $SkillRoot "roles\$n.md"
   if (-not (Test-Path -LiteralPath $f)) { return $null }
   $t = Get-Content -LiteralPath $f -Raw -Encoding utf8
@@ -84,6 +88,7 @@ function Get-RoleDef([string]$n) {
 }
 # -Strategy: Orca-2 style "cautious reasoning": the orchestrator picks the solution strategy per task.
 if ($Strategy) {
+  if ($Strategy -notmatch '^[a-z0-9_-]+$') { [Console]::Error.WriteLine("[delegate] bad -Strategy '$Strategy'"); exit 2 }
   $sf = Join-Path $SkillRoot 'strategies.txt'
   $line = Get-Content -LiteralPath $sf -Encoding utf8 | Where-Object { $_ -like "$Strategy|*" } | Select-Object -First 1
   if (-not $line) { [Console]::Error.WriteLine("[delegate] unknown -Strategy '$Strategy' (see strategies.txt)"); exit 2 }
@@ -164,10 +169,12 @@ function Invoke-Agy([string]$targetModel, [string]$targetEffort) {
 
   $promptTmp = $null
   $sendPrompt = $fullPrompt
-  if ($fullPrompt.Length -gt 24000) {
-    $promptTmp = Join-Path ([IO.Path]::GetTempPath()) ("delegate-prompt-" + [guid]::NewGuid().ToString('N') + ".txt")
+  if ($fullPrompt.Length -gt 8000) {
+    $promptDir = Join-Path ([IO.Path]::GetTempPath()) ("delegate-prompt-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $promptDir | Out-Null
+    $promptTmp = Join-Path $promptDir 'task.txt'
     [IO.File]::WriteAllText($promptTmp, $fullPrompt, $utf8NoBom)
-    $a += @('--add-dir', [IO.Path]::GetTempPath())
+    $a += @('--add-dir', $promptDir)
     $sendPrompt = "Read the full task instructions in `"$promptTmp`" and execute them exactly."
   }
   $a += @('-p', $sendPrompt)
@@ -186,9 +193,11 @@ function Invoke-Agy([string]$targetModel, [string]$targetEffort) {
 
   $conv = ''
   $text = ''
+  $jsonParsed = $false
   if ($rawOut -and $rawOut.Trim().StartsWith('{')) {
     try {
       $j = $rawOut | ConvertFrom-Json -ErrorAction Stop
+      $jsonParsed = $true
       if ($j.conversation_id) { $conv = [string]$j.conversation_id }
       if ($null -ne $j.response) { $text = [string]$j.response }
       if ($code -eq 0 -and $text.Trim()) {
@@ -197,7 +206,7 @@ function Invoke-Agy([string]$targetModel, [string]$targetEffort) {
     } catch { }
   }
   $combined = ($rawOut + "`n" + $rawErr).Trim()
-  if ($code -eq 0 -and $rawOut.Trim()) {
+  if ($code -eq 0 -and $rawOut.Trim() -and -not $jsonParsed) {
     return @{ Code = 0; Out = $rawOut; Model = $m; Conv = $conv }
   }
   return @{ Code = [Math]::Max($code, 1); Out = $combined; Model = $m; Conv = $conv }
@@ -363,9 +372,9 @@ foreach ($step in $plan) {
   $secs = [int][Math]::Round($sw.Elapsed.TotalSeconds)
   Say "$ag finished in ${secs}s (exit $($r.Code))"
 
-  if ($r.Out -match '(?s)<<<QUESTION>>>(.*?)<<<END>>>') {
+  if ($r.Code -eq 0 -and $r.Out -match '(?s)<<<QUESTION>>>(.*?)<<<END>>>') {
     $qBody = $Matches[1]
-    if ($qBody -match '(?m)^\s*Q:\s*\S') {
+    if ($qBody -match '(?m)^\s*Q:\s*[^<\s]') {
       [Console]::Error.WriteLine("[agent=$ag] QUESTION: answer from context or ask the user, then rerun with -Answers.")
       Write-Output ('<<<QUESTION>>>' + $qBody + '<<<END>>>'); exit 5
     }
@@ -411,7 +420,8 @@ foreach ($step in $plan) {
   }
 
   $tail = $r.Out.Substring([Math]::Max(0, $r.Out.Length - 400))
-  if ($r.Out -match $hardQuotaRx) { Set-QuotaCooldown $ag $sm; Say "$ag ($sm) hit a quota or rate limit at run time: pool on cooldown, trying next"; $script:QuotaSkips += "$ag ($sm): runtime quota error" }
+  $failText = if ($fullPrompt) { $r.Out.Replace($fullPrompt, '') } else { $r.Out }
+  if ($failText -match $hardQuotaRx) { Set-QuotaCooldown $ag $sm; Say "$ag ($sm) hit a quota or rate limit at run time: pool on cooldown, trying next"; $script:QuotaSkips += "$ag ($sm): runtime quota error" }
   elseif ($r.Out -match $quotaRx) { [Console]::Error.WriteLine("[$ag] ($sm) auth/network/model problem, trying next") }
   else { [Console]::Error.WriteLine("[$ag] ($sm) failed (exit $($r.Code)): $tail") }
 }
